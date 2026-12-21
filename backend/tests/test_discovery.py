@@ -112,3 +112,13 @@ def test_engine_merges_sources_with_priority(app, fake_server, monkeypatch):
         engine.run_discovery()
         assert Device.query.count() == 2
         assert len(nas.addresses) == 2
+
+
+def test_clean_hostname_drops_addresses():
+    from app.discovery.enrich import clean_hostname
+    assert clean_hostname("10.10.9.45") is None
+    assert clean_hostname("10-10-9-45.lan") is None
+    assert clean_hostname("45.9.10.10.in-addr.arpa") is None
+    assert clean_hostname("10") is None
+    assert clean_hostname("ds920.lan") == "ds920"
+    assert clean_hostname("Mr. Robot", short=False) == "Mr. Robot"

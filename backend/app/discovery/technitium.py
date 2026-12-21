@@ -4,13 +4,8 @@ import urllib.parse
 import urllib.request
 
 from ..models.device import normalize_mac
+from .enrich import clean_hostname
 from .observation import Observation, SourceResult
-
-
-def _strip_domain(name: str | None) -> str | None:
-    if not name:
-        return None
-    return name.rstrip(".").split(".")[0] or None
 
 
 def fetch(base_url: str, token: str, timeout: float = 10.0) -> SourceResult:
@@ -28,7 +23,7 @@ def fetch(base_url: str, token: str, timeout: float = 10.0) -> SourceResult:
         mac = normalize_mac(lease.get("hardwareAddress"))
         if not mac:
             continue
-        obs = Observation(mac=mac, source="technitium", hostname=_strip_domain(lease.get("hostName")))
+        obs = Observation(mac=mac, source="technitium", hostname=clean_hostname(lease.get("hostName")))
         if lease.get("address"):
             obs.ipv4.append(lease["address"])
         result.observations.append(obs)

@@ -64,6 +64,16 @@ def _default_gateway_ip() -> str | None:
         return None
 
 
+def drop_address_hostnames() -> int:
+    """Clear discovered hostnames that are really addresses (left by older versions)."""
+    fixed = 0
+    for d in Device.query.filter(Device.hostname.isnot(None)).all():
+        if d.hostname_source != "manual" and enrich.clean_hostname(d.hostname, short=False) is None:
+            d.hostname, d.hostname_source = None, None
+            fixed += 1
+    return fixed
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -84,7 +94,7 @@ def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int
                 add_address(device, ip, obs.source)
             except ValueError:
                 pass
-        device.set_field("hostname", obs.hostname or obs.name, obs.source)
+        device.set_field("hostname", enrich.clean_hostname(obs.hostname) or enrich.clean_hostname(obs.name, short=False), obs.source)
         if obs.device_type and obs.source != "unifi":
             device.set_field("device_type", obs.device_type, obs.source)
         if obs.vendor and not device.vendor:
@@ -119,6 +129,7 @@ def _run() -> DiscoveryRun:
     db.session.add(run)
     db.session.commit()
     sources: dict[str, dict] = {}
+    drop_address_hostnames()
 
     results = [
         _safe("technitium", technitium.fetch, Setting.get("technitium_url"), Setting.get("technitium_token")),
@@ -158,7 +169,7 @@ def _run() -> DiscoveryRun:
         if table.ok:
             tables.append(table)
             if table.sysname:
-                sw.set_field("hostname", table.sysname, "snmp")
+                sw.set_field("hostname", enrich.clean_hostname(table.sysname, short=False), "snmp")
     sources["snmp"] = {"ok": all(s["ok"] for s in snmp_status.values()), "skipped": not snmp_status,
                        "switches": snmp_status}
     if tables:

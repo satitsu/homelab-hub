@@ -5,6 +5,7 @@
   import { addToast } from "../lib/stores.js";
   import { brandIcon, genericIcon, probeImage } from "../lib/deviceIcons.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
+  import AliasEditor from "../components/lan/AliasEditor.svelte";
 
   let all = [];          // every device, for the panel's "hangs from" list
   let rows = [];         // devices matching the search
@@ -180,7 +181,7 @@
                 <img src={icons[d.id]} alt="" width="22" height="22" />
               </td>
               <td>
-                <div class="name">{@html highlight(d.display_name)}</div>
+                <div class="name"><AliasEditor device={d} html={highlight(d.display_name)} on:saved={load} /></div>
                 {#if d.alias && d.hostname}<small class="muted">{@html highlight(d.hostname)}</small>{/if}
                 {#if d.role !== "host"}<small class="role">{ROLE_LABELS[d.role] || d.role}</small>{/if}
               </td>
