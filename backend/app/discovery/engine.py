@@ -1,0 +1,257 @@
+"""Run every discovery source and merge the results into the devices table."""
+import json
+import logging
+import subprocess
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+from ..models import db, Device, DiscoveryRun, Setting
+from ..routes.devices import add_address
+from . import enrich, local_scan, snmp, technitium, topology, unifi
+from .observation import Observation, SourceResult
+
+log = logging.getLogger("homelab_hub.discovery")
+
+# For the uplink, the most specific source wins: a switch port beats "behind the gateway".
+PARENT_PRIORITY = ["manual", "lldp", "snmp", "unifi"]
+
+_run_lock = threading.Lock()
+
+
+def _parent_rank(source: str | None) -> int:
+    return PARENT_PRIORITY.index(source) if source in PARENT_PRIORITY else len(PARENT_PRIORITY)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _set_parent(device: Device, parent: Device | None, port: str | None, source: str) -> None:
+    if parent is None or parent.id == device.id or device.parent_locked:
+        return
+    if device.parent_id and _parent_rank(source) > _parent_rank(device.parent_source):
+        return
+    # refuse loops
+    node = parent
+    while node is not None:
+        if node.id == device.id:
+            return
+        node = node.parent
+    device.parent_id, device.parent_port, device.parent_source = parent.id, port, source
+
+
+def _safe(name: str, fn, *args, **kwargs) -> SourceResult:
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:  # one broken source must not stop the others
+        log.warning("discovery source %s failed: %s", name, exc)
+        return SourceResult(name, ok=False, error=str(exc)[:300])
+
+
+def _default_gateway_ip() -> str | None:
+    try:
+        out = subprocess.run(["ip", "-j", "route", "show", "default"], capture_output=True, text=True, timeout=5).stdout
+        routes = json.loads(out or "[]")
+        return routes[0].get("gateway") if routes else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
+    """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
+    devices = {d.mac_address: d for d in Device.query.all()}
+    online_ids: set[int] = set()
+    new = 0
+    pending_parents: list[tuple[Device, Observation]] = []
+    for obs in observations:
+        device = devices.get(obs.mac)
+        if device is None:
+            device = Device(mac_address=obs.mac, role="host", first_seen=now)
+            db.session.add(device)
+            devices[obs.mac] = device
+            new += 1
+        for ip in obs.ipv4:
+            add_address(device, ip, obs.source)
+        for ip in obs.ipv6:
+            try:
+                add_address(device, ip, obs.source)
+            except ValueError:
+                pass
+        device.set_field("hostname", obs.hostname or obs.name, obs.source)
+        if obs.device_type and obs.source != "unifi":
+            device.set_field("device_type", obs.device_type, obs.source)
+        if obs.vendor and not device.vendor:
+            device.vendor = obs.vendor
+        if obs.role and device.role == "host":
+            device.role = obs.role
+        if obs.online:
+            device.last_seen = now
+            device.online = True
+        if obs.parent_mac:
+            pending_parents.append((device, obs))
+    db.session.flush()
+    for device, obs in pending_parents:
+        _set_parent(device, devices.get(obs.parent_mac), obs.parent_port, obs.source)
+    online_ids = {d.id for d in devices.values() if d.online and _as_utc(d.last_seen) == now}
+    return online_ids, new
+
+
+def run_discovery() -> DiscoveryRun | None:
+    """One full pass. Must run inside an app context. Returns None if a run is already going."""
+    if not _run_lock.acquire(blocking=False):
+        return None
+    try:
+        return _run()
+    finally:
+        _run_lock.release()
+
+
+def _run() -> DiscoveryRun:
+    now = _now()
+    run = DiscoveryRun(started_at=now, status="running")
+    db.session.add(run)
+    db.session.commit()
+    sources: dict[str, dict] = {}
+
+    results = [
+        _safe("technitium", technitium.fetch, Setting.get("technitium_url"), Setting.get("technitium_token")),
+        _safe("unifi", unifi.fetch, Setting.get("unifi_url"), Setting.get("unifi_api_key"),
+              Setting.get("unifi_site"), Setting.get_bool("unifi_verify_tls")),
+        _safe("arp", local_scan.scan,
+              [s.strip() for s in Setting.get("scan_subnets").split(",") if s.strip()],
+              Setting.get("scan_interface"), Setting.get_bool("arp_enabled"), Setting.get_bool("ndp_enabled")),
+    ]
+    observations: list[Observation] = []
+    for res in results:
+        sources[res.name] = res.summary()
+        observations.extend(res.observations)
+    # Order does not matter: Device.set_field keeps the value from the best source.
+    online_ids, new = merge(observations, now)
+
+    # Router: if nobody is marked as router yet, the default gateway is.
+    if not Device.query.filter_by(role="router").first():
+        gw = _default_gateway_ip()
+        if gw:
+            match = next((d for d in Device.query.all() if gw in d.ipv4()), None)
+            if match:
+                match.role = "router"
+
+    # SNMP topology
+    switches = Device.query.filter(Device.role.in_(["switch", "router", "ap"])).all()
+    default_community = Setting.get("snmp_default_community")
+    tables, snmp_status = [], {}
+    for sw in switches:
+        community = sw.snmp_community or default_community
+        host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
+        if not community or not host or sw.role == "ap" and not sw.snmp_community:
+            continue
+        table = snmp.poll(host, community, sw.mac_address, sw.snmp_version or "2c")
+        snmp_status[sw.display_name] = {"ok": table.ok, "error": table.error,
+                                        "ports": len(table.ports), "lldp": len(table.lldp)}
+        if table.ok:
+            tables.append(table)
+            if table.sysname:
+                sw.set_field("hostname", table.sysname, "snmp")
+    sources["snmp"] = {"ok": all(s["ok"] for s in snmp_status.values()), "skipped": not snmp_status,
+                       "switches": snmp_status}
+    if tables:
+        router_macs = {d.mac_address for d in Device.query.filter_by(role="router")}
+        by_mac = {d.mac_address: d for d in Device.query.all()}
+        lldp_children = set()
+        for t in tables:
+            for _, chassis, _, _ in t.lldp:
+                lldp_children.add(chassis)
+        for mac, (parent_mac, port) in topology.infer(tables, router_macs).items():
+            device = by_mac.get(mac)
+            if device is None:
+                device = Device(mac_address=mac, role="host", first_seen=now)
+                db.session.add(device)
+                db.session.flush()
+                by_mac[mac] = device
+                new += 1
+            source = "lldp" if mac in lldp_children and device.role in ("switch", "router", "ap") else "snmp"
+            _set_parent(device, by_mac.get(parent_mac), port, source)
+
+    # Vendor and reverse DNS
+    devices = Device.query.all()
+    for d in devices:
+        if not d.vendor:
+            vendor = enrich.vendor_for(d.mac_address)
+            if vendor:
+                d.vendor = vendor
+            elif enrich.is_random_mac(d.mac_address):
+                d.vendor = "MAC privada (aleatoria)"
+    if Setting.get_bool("rdns_enabled"):
+        need = {d.ipv4()[0]: d for d in devices if d.ipv4() and d.hostname_source in (None, "arp", "ndp", "dns")}
+        try:
+            for ip, name in enrich.reverse_dns(list(need)).items():
+                need[ip].set_field("hostname", name, "dns")
+            sources["dns"] = {"ok": True, "count": len(need)}
+        except Exception as exc:
+            sources["dns"] = {"ok": False, "error": str(exc)[:300]}
+
+    # Offline marking
+    cutoff = now - timedelta(minutes=Setting.get_int("offline_after_minutes", 30))
+    for d in devices:
+        last = _as_utc(d.last_seen)
+        if d.online and (last is None or last < cutoff):
+            d.online = False
+
+    run.finished_at = _now()
+    run.devices_seen = len(online_ids)
+    run.devices_new = new
+    failed = [n for n, s in sources.items() if not s.get("ok") and not s.get("skipped")]
+    run.status = "ok" if not failed else ("error" if len(failed) == len(sources) else "partial")
+    run.log = json.dumps(sources)
+    db.session.commit()
+    return run
+
+
+def start_background_thread(app, run_in_thread: bool = True) -> threading.Thread | None:
+    """Start the periodic scheduler (call once, from the WSGI entry point)."""
+    def loop():
+        time.sleep(15)  # let the server finish starting
+        while True:
+            with app.app_context():
+                interval = max(1, Setting.get_int("interval_minutes", 10))
+                try:
+                    if Setting.get_bool("discovery_enabled"):
+                        run_discovery()
+                except Exception:
+                    log.exception("discovery run failed")
+                    db.session.rollback()
+                finally:
+                    db.session.remove()
+            time.sleep(interval * 60)
+
+    if not run_in_thread:
+        return None
+    thread = threading.Thread(target=loop, name="discovery", daemon=True)
+    thread.start()
+    return thread
+
+
+def run_now_in_background(app) -> bool:
+    """Trigger a run without blocking the request. False if one is already running."""
+    if _run_lock.locked():
+        return False
+
+    def job():
+        with app.app_context():
+            try:
+                run_discovery()
+            except Exception:
+                log.exception("discovery run failed")
+                db.session.rollback()
+            finally:
+                db.session.remove()
+
+    threading.Thread(target=job, name="discovery-now", daemon=True).start()
+    return True

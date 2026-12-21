@@ -1,0 +1,56 @@
+# Descubrimiento de la LAN
+
+Homelab Hub combina varias fuentes en cada pasada (cada 10 minutos por defecto, o con
+**Descubrimiento → Ejecutar ahora**). Todo se configura en la página **Descubrimiento**.
+
+| Fuente | Qué aporta | Prioridad para nombres |
+|---|---|---|
+| Alias manual | El nombre que tú le pongas | 1 (siempre gana) |
+| Technitium (DHCP) | MAC, IPv4, hostname | 2 |
+| UniFi | Clientes, IPv6, puerto/AP por el que se conectan, equipos UniFi | 3 |
+| SNMP / LLDP | Qué MAC está en qué puerto de cada switch, y qué switch cuelga de cuál | — |
+| ARP / NDP | Todo lo que responde en la red, IPv4 e IPv6 | — |
+| DNS inverso | Nombres para lo que nadie más nombra | 4 |
+
+Para la topología (de quién cuelga cada equipo) gana la fuente más concreta:
+manual > LLDP > SNMP > UniFi. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
+
+## Technitium: crear un token
+
+1. Entra en la consola web de Technitium (`http://10.10.9.1:5380`).
+2. Recomendado: en **Administration → Users** crea un usuario `homelab-hub` y, en
+   **Administration → Groups/Permissions**, dale solo **DhcpServer: View**.
+3. Con ese usuario, menú de usuario (arriba a la derecha) → **Create API Token**, ponle un nombre y copia el token.
+4. En Homelab Hub: URL `http://10.10.9.1:5380` y pega el token.
+
+## UniFi (UCG Fiber): crear una clave API
+
+1. Abre la app **Network** del UCG Fiber.
+2. **Settings → Control Plane → Integrations** → **Create API Key**. Copia la clave (solo se muestra una vez).
+3. En Homelab Hub: URL `https://<IP-del-UCG>`, sitio `default` y pega la clave.
+   Deja sin marcar "Verificar el certificado TLS" si usas el certificado de fábrica.
+
+## SNMP en los switches
+
+Activa SNMP v2c de **solo lectura** y, si el switch lo permite, LLDP. Usa la misma
+comunidad en todos y ponla como "Comunidad por defecto" en Homelab Hub; si algún switch
+tiene otra, se puede poner por switch.
+
+**MikroTik (RouterOS):**
+
+```
+/snmp set enabled=yes
+/snmp community set [find default=yes] name=homelab addresses=<IP-del-LXC>/32 read-access=yes write-access=no
+/ip neighbor discovery-settings set discover-interface-list=all protocol=lldp,mndp,cdp
+```
+
+**Netgear, Cudy, Mokerlink:** en la interfaz web, apartado *SNMP* → activar v2c,
+comunidad de solo lectura. LLDP suele estar en *LLDP* o *Discovery*.
+Las gamas "Plus" / "Easy Smart" a veces no tienen SNMP: esos switches se verán igual,
+pero los equipos que cuelgan de ellos aparecerán colgando del switch anterior y
+podrás moverlos a mano.
+
+**Tenda:** la mayoría no tienen SNMP; mismo caso que el anterior.
+
+Después, en **Descubrimiento → Switches y router**, marca tus switches (por IP, MAC o
+nombre) si no se detectan solos. Los equipos UniFi se marcan automáticamente.
