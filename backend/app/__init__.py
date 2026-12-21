@@ -14,6 +14,18 @@ def create_app(config_class=Config):
 
     db.init_app(app)
 
+    # SQLite in WAL mode lets the UI read while a discovery run is writing.
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
+        from sqlalchemy import event
+
+        with app.app_context():
+            @event.listens_for(db.engine, "connect")
+            def _sqlite_pragmas(dbapi_conn, _record):
+                cur = dbapi_conn.cursor()
+                cur.execute("PRAGMA journal_mode=WAL")
+                cur.execute("PRAGMA busy_timeout=30000")
+                cur.close()
+
     # Enable CORS for development
     try:
         from flask_cors import CORS

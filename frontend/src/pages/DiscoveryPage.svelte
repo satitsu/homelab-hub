@@ -4,7 +4,7 @@
   import { addToast } from "../lib/stores.js";
 
   let settings = null;
-  let secrets = { technitium_token: "", unifi_api_key: "", snmp_default_community: "" };
+  let secrets = { technitium_token: "", unifi_api_key: "" };
   let status = null;
   let switches = [];
   let newSwitchQuery = "";
@@ -32,7 +32,7 @@
     const res = await get("/devices");
     switches = res.data
       .filter((d) => d.role === "switch" || d.role === "router")
-      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: "" }));
+      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "" }));
   }
 
   function asBool(v) {
@@ -55,11 +55,12 @@
         unifi_url: settings.unifi_url,
         unifi_site: settings.unifi_site,
         unifi_verify_tls: settings.unifi_verify_tls,
+        snmp_default_community: settings.snmp_default_community,
       };
       // Secrets are only sent when typed, so saving does not wipe them.
       for (const [k, v] of Object.entries(secrets)) if (v) body[k] = v;
       settings = (await put("/discovery/settings", body)).data;
-      secrets = { technitium_token: "", unifi_api_key: "", snmp_default_community: "" };
+      secrets = { technitium_token: "", unifi_api_key: "" };
       addToast("Ajustes guardados", "success");
     } catch (e) {
       addToast(e.message, "error");
@@ -85,7 +86,7 @@
 
   async function saveSwitch(sw) {
     const body = { management_ip: sw.management_ip || null, snmp_version: sw.snmp_version || "2c", role: sw.role };
-    if (sw._community) body.snmp_community = sw._community;
+    body.snmp_community = sw._community.trim() || null;
     try {
       await put(`/devices/${sw.id}`, body);
       addToast(`${sw.display_name} guardado`, "success");
@@ -234,8 +235,7 @@
       <article>
         <header><strong>SNMP</strong></header>
         <label>Comunidades por defecto, separadas por comas (se prueban en orden en los switches sin una propia)
-          <input type="password" autocomplete="off" bind:value={secrets.snmp_default_community}
-            placeholder={settings.snmp_default_community_set ? "•••••• (guardadas)" : "p. ej. micomunidad,public"} />
+          <input autocomplete="off" bind:value={settings.snmp_default_community} placeholder="p. ej. public,casa" />
         </label>
       </article>
 
@@ -253,8 +253,7 @@
                 <td>{sw.display_name}<br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
                 <td><select bind:value={sw.role}><option value="router">router</option><option value="switch">switch</option><option value="host">no es switch</option></select></td>
                 <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
-                <td><input type="password" autocomplete="off" bind:value={sw._community}
-                  placeholder={sw.has_snmp_community ? "•••••• (propia)" : "por defecto"} /></td>
+                <td><input autocomplete="off" bind:value={sw._community} placeholder="por defecto" /></td>
                 <td><select bind:value={sw.snmp_version}><option value="2c">2c</option><option value="1">1</option></select></td>
                 <td><button class="small" on:click={() => saveSwitch(sw)}>Guardar</button></td>
               </tr>

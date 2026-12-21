@@ -154,6 +154,10 @@ def _run() -> DiscoveryRun:
             if match:
                 match.role = "router"
 
+    # Save now: SNMP polling below can take a while (timeouts), and with SQLite an open
+    # write transaction would block every save from the UI until the run ends.
+    db.session.commit()
+
     # SNMP topology
     switches = Device.query.filter(Device.role.in_(["switch", "router", "ap"])).all()
     # The default may list several communities ("mine,public"); they are tried in order.
@@ -211,6 +215,7 @@ def _run() -> DiscoveryRun:
                 d.vendor = "MAC privada (aleatoria)"
     if Setting.get_bool("rdns_enabled"):
         need = {d.ipv4()[0]: d for d in devices if d.ipv4() and d.hostname_source in (None, "arp", "ndp", "dns")}
+        db.session.commit()  # same reason: don't hold the database while DNS answers
         try:
             for ip, name in enrich.reverse_dns(list(need)).items():
                 need[ip].set_field("hostname", name, "dns")

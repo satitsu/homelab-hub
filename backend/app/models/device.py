@@ -117,7 +117,6 @@ class Device(BaseMixin, db.Model):
 
     def to_dict(self, with_addresses: bool = True) -> dict:
         result = super().to_dict()
-        result.pop("snmp_community", None)  # never send secrets to the browser
         result["has_snmp_community"] = bool(self.snmp_community)
         result["display_name"] = self.display_name
         if with_addresses:
