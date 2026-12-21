@@ -6,6 +6,7 @@
   import MapPage from "./pages/MapPage.svelte";
   import DiscoveryPage from "./pages/DiscoveryPage.svelte";
   import LanMapPage from "./pages/LanMapPage.svelte";
+  import DevicesPage from "./pages/DevicesPage.svelte";
   import Toast from "./components/Toast.svelte";
 
   const routes = {
@@ -16,6 +17,7 @@
     "/map": MapPage,
     "/discovery": DiscoveryPage,
     "/lan": LanMapPage,
+    "/devices": DevicesPage,
     "/docs": DocsPage,
     "/docs/:id": DocsPage,
   };

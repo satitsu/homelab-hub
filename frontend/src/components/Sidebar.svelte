@@ -72,6 +72,15 @@
     </li>
     <li>
       <a
+        href="#/devices"
+        class:active={isActive("/devices", $location)}
+      >
+        <span class="icon"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span>
+        Equipos
+      </a>
+    </li>
+    <li>
+      <a
         href="#/lan"
         class:active={isActive("/lan", $location)}
       >
