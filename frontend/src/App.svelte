@@ -5,6 +5,7 @@
   import InventoryPage from "./pages/InventoryPage.svelte";
   import MapPage from "./pages/MapPage.svelte";
   import DiscoveryPage from "./pages/DiscoveryPage.svelte";
+  import LanMapPage from "./pages/LanMapPage.svelte";
   import Toast from "./components/Toast.svelte";
 
   const routes = {
@@ -14,6 +15,7 @@
     "/inventory/:type/:id": InventoryPage,
     "/map": MapPage,
     "/discovery": DiscoveryPage,
+    "/lan": LanMapPage,
     "/docs": DocsPage,
     "/docs/:id": DocsPage,
   };

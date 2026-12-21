@@ -1,0 +1,231 @@
+<script>
+  import { createEventDispatcher } from "svelte";
+  import { get, put, post, del } from "../../lib/api.js";
+  import { addToast } from "../../lib/stores.js";
+
+  export let device;
+  export let devices = [];
+
+  const dispatch = createEventDispatcher();
+  let detail = null;
+  let editing = false;
+  let form = {};
+  let newIp = "";
+  let loadedId = null;
+
+  const SOURCE_LABELS = {
+    manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", lldp: "LLDP",
+    arp: "ARP", ndp: "NDP", dns: "DNS", mdns: "mDNS",
+  };
+
+  async function loadDetail(id) {
+    loadedId = id;
+    editing = false;
+    try {
+      const res = await get(`/devices/${id}`);
+      if (loadedId === id) detail = res.data;
+    } catch (e) {
+      addToast(e.message, "error");
+    }
+  }
+
+  $: if (device && device.id !== loadedId) loadDetail(device.id);
+
+  $: parents = devices
+    .filter((d) => (d.role === "switch" || d.role === "router" || d.role === "ap") && d.id !== device?.id)
+    .sort((a, b) => a.display_name.localeCompare(b.display_name));
+
+  function startEdit() {
+    form = {
+      alias: detail.alias || "",
+      icon: detail.icon || "",
+      role: detail.role,
+      device_type: detail.device_type_source === "manual" ? detail.device_type || "" : "",
+      parent_id: detail.parent_id ?? "",
+      parent_port: detail.parent_port || "",
+      notes: detail.notes || "",
+    };
+    editing = true;
+  }
+
+  async function save() {
+    const body = {
+      alias: form.alias.trim() || null,
+      icon: form.icon.trim() || null,
+      role: form.role,
+      notes: form.notes || null,
+      parent_port: form.parent_port.trim() || null,
+    };
+    if (form.device_type.trim()) body.device_type = form.device_type.trim();
+    const newParent = form.parent_id === "" ? null : Number(form.parent_id);
+    if (newParent !== detail.parent_id || (newParent && !detail.parent_locked)) body.parent_id = newParent;
+    try {
+      await put(`/devices/${detail.id}`, body);
+      addToast("Guardado", "success");
+      await loadDetail(detail.id);
+      dispatch("saved");
+    } catch (e) {
+      addToast(e.message, "error");
+    }
+  }
+
+  async function releasePlacement() {
+    await put(`/devices/${detail.id}`, { parent_locked: false });
+    addToast("El descubrimiento volverá a colocarlo", "success");
+    await loadDetail(detail.id);
+    dispatch("saved");
+  }
+
+  async function addIp() {
+    if (!newIp.trim()) return;
+    try {
+      await post(`/devices/${detail.id}/addresses`, { address: newIp.trim() });
+      newIp = "";
+      await loadDetail(detail.id);
+      dispatch("saved");
+    } catch (e) {
+      addToast(e.message, "error");
+    }
+  }
+
+  async function removeIp(addr) {
+    await del(`/devices/${detail.id}/addresses/${addr.id}`);
+    await loadDetail(detail.id);
+    dispatch("saved");
+  }
+
+  function fmt(ts) {
+    if (!ts) return "—";
+    return new Date(/Z|\+/.test(ts) ? ts : ts + "Z").toLocaleString();
+  }
+
+  function scopeLabel(scope) {
+    return { "link-local": "enlace local", ula: "ULA", global: "global" }[scope] || "";
+  }
+
+  $: v4 = (detail?.addresses || []).filter((a) => a.family === 4);
+  $: v6 = (detail?.addresses || []).filter((a) => a.family === 6)
+    .sort((a, b) => ["global", "ula", "link-local"].indexOf(a.scope) - ["global", "ula", "link-local"].indexOf(b.scope));
+</script>
+
+<aside class="panel">
+  <header>
+    <div>
+      <strong>{detail?.display_name || device.display_name}</strong>
+      {#if detail}<span class="badge" class:on={detail.online}>{detail.online ? "en línea" : "desconectado"}</span>{/if}
+    </div>
+    <button class="close" aria-label="Cerrar" on:click={() => dispatch("close")}>×</button>
+  </header>
+
+  {#if !detail}
+    <p aria-busy="true">Cargando…</p>
+  {:else if !editing}
+    <dl>
+      {#if detail.alias && detail.hostname}<dt>Hostname</dt><dd>{detail.hostname} <small>({SOURCE_LABELS[detail.hostname_source] || detail.hostname_source})</small></dd>{/if}
+      <dt>MAC</dt><dd><code>{detail.mac_address}</code></dd>
+      <dt>Fabricante</dt><dd>{detail.vendor || "—"}</dd>
+      {#if detail.device_type}<dt>Tipo</dt><dd>{detail.device_type}</dd>{/if}
+      <dt>Rol</dt><dd>{detail.role}</dd>
+
+      <dt>IPv4</dt>
+      <dd>
+        {#each v4 as a}<div><code>{a.address}</code> <small>{SOURCE_LABELS[a.source] || a.source || ""}</small></div>{:else}—{/each}
+      </dd>
+      <dt>IPv6</dt>
+      <dd>
+        {#each v6 as a}<div><code class="v6">{a.address}</code> <small>{scopeLabel(a.scope)}</small></div>{:else}—{/each}
+      </dd>
+
+      <dt>Conectado a</dt>
+      <dd>
+        {#if detail.uplink_path.length}
+          <ol class="path">
+            {#each detail.uplink_path as hop}
+              <li>{hop.display_name}{#if hop.port} <small>puerto {hop.port}</small>{/if}</li>
+            {/each}
+          </ol>
+          <small class="muted">
+            según {SOURCE_LABELS[detail.parent_source] || detail.parent_source || "—"}{#if detail.parent_locked} · colocado a mano{/if}
+          </small>
+        {:else if detail.role === "router"}
+          Es el router
+        {:else}
+          <span class="warn">Sin ubicar</span>
+        {/if}
+      </dd>
+      {#if detail.children.length}
+        <dt>Cuelgan de él</dt><dd>{detail.children.length} equipos</dd>
+      {/if}
+      <dt>Visto por primera vez</dt><dd>{fmt(detail.first_seen)}</dd>
+      <dt>Última vez</dt><dd>{fmt(detail.last_seen)}</dd>
+      {#if detail.notes}<dt>Notas</dt><dd class="notes">{detail.notes}</dd>{/if}
+    </dl>
+    <div class="actions">
+      <button on:click={startEdit}>Editar</button>
+      {#if detail.parent_locked}<button class="secondary outline" on:click={releasePlacement}>Colocación automática</button>{/if}
+    </div>
+  {:else}
+    <form on:submit|preventDefault={save}>
+      <label>Alias<input bind:value={form.alias} placeholder={detail.hostname || ""} /></label>
+      <label>Cuelga de
+        <select bind:value={form.parent_id}>
+          <option value="">— automático / sin ubicar —</option>
+          {#each parents as p}<option value={p.id}>{p.display_name} ({p.role})</option>{/each}
+        </select>
+      </label>
+      <label>Puerto<input bind:value={form.parent_port} placeholder="p. ej. ether5" /></label>
+      <label>Rol
+        <select bind:value={form.role}>
+          <option value="host">equipo</option>
+          <option value="switch">switch</option>
+          <option value="ap">punto de acceso</option>
+          <option value="router">router</option>
+        </select>
+      </label>
+      <label>Tipo<input bind:value={form.device_type} placeholder={detail.device_type || "nas, servidor, tv…"} /></label>
+      <label>Icono
+        <input bind:value={form.icon} placeholder="automático (o slug de dashboard-icons, p. ej. synology)" />
+      </label>
+      <label>Notas<textarea rows="2" bind:value={form.notes}></textarea></label>
+      <div class="add-ip">
+        <input placeholder="Añadir IP a mano" bind:value={newIp} />
+        <button type="button" class="secondary" on:click={addIp}>Añadir</button>
+      </div>
+      {#each detail.addresses.filter((a) => a.source === "manual") as a}
+        <div class="manual-ip"><code>{a.address}</code> <button type="button" class="link" on:click={() => removeIp(a)}>quitar</button></div>
+      {/each}
+      <div class="actions">
+        <button type="submit">Guardar</button>
+        <button type="button" class="secondary outline" on:click={() => (editing = false)}>Cancelar</button>
+      </div>
+    </form>
+  {/if}
+</aside>
+
+<style>
+  .panel { width: 340px; flex-shrink: 0; overflow-y: auto; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; padding: 0.8rem 1rem; background: var(--pico-background-color, #fff); font-size: 0.88rem; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.6rem; }
+  header strong { font-size: 1.05rem; margin-right: 0.4rem; }
+  .close { width: auto; padding: 0 0.5rem; margin: 0; background: none; border: none; color: #64748b; font-size: 1.4rem; line-height: 1; }
+  .badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 4px; background: #e2e8f0; color: #475569; white-space: nowrap; }
+  .badge.on { background: #dcfce7; color: #166534; }
+  dl { margin: 0; }
+  dt { font-weight: 600; color: #64748b; font-size: 0.75rem; text-transform: uppercase; margin-top: 0.6rem; }
+  dd { margin: 0.1rem 0 0; }
+  code { font-size: 0.8rem; }
+  code.v6 { word-break: break-all; }
+  .path { margin: 0; padding-left: 1.2rem; }
+  .path li { margin: 0; }
+  .muted { color: #64748b; }
+  .warn { color: #b45309; }
+  .notes { white-space: pre-wrap; }
+  .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
+  .actions button { width: auto; margin: 0; padding: 0.35rem 0.8rem; }
+  form label { margin-bottom: 0.4rem; font-size: 0.8rem; }
+  form input, form select, form textarea { margin: 0.15rem 0 0; padding: 0.35rem 0.5rem; height: auto; font-size: 0.85rem; }
+  .add-ip { display: flex; gap: 0.4rem; margin-top: 0.4rem; }
+  .add-ip input { margin: 0; }
+  .add-ip button { width: auto; margin: 0; padding: 0.3rem 0.6rem; }
+  .manual-ip { font-size: 0.8rem; }
+  .link { background: none; border: none; color: var(--pico-del-color, #b91c1c); padding: 0; width: auto; margin: 0; font-size: 0.8rem; }
+</style>
