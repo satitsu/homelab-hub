@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import { get, put, post, del } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
+  import AliasEditor from "./AliasEditor.svelte";
 
   export let device;
   export let devices = [];
@@ -111,7 +112,7 @@
 <aside class="panel">
   <header>
     <div>
-      <strong>{detail?.display_name || device.display_name}</strong>
+      <strong>{#if detail}{#key detail.alias}<AliasEditor device={detail} on:saved={() => { loadDetail(detail.id); dispatch("saved"); }} />{/key}{:else}{device.display_name}{/if}</strong>
       {#if detail}<span class="badge" class:on={detail.online}>{detail.online ? "en línea" : "desconectado"}</span>{/if}
     </div>
     <button class="close" aria-label="Cerrar" on:click={() => dispatch("close")}>×</button>
