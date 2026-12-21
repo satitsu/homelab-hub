@@ -1,5 +1,7 @@
 """Vendor from MAC (OUI database) and hostnames from reverse DNS."""
+import ipaddress
 import os
+import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -48,10 +50,36 @@ def vendor_for(mac: str) -> str | None:
     return None
 
 
+_IP_LIKE = re.compile(r"^(ip-|host-|dhcp-)?\d{1,3}([-.]\d{1,3}){3}$|^\d+$", re.I)
+
+
+def clean_hostname(name: str | None, short: bool = True) -> str | None:
+    """Short hostname from a name, or None when the "name" is really an address.
+
+    DNS and DHCP sometimes hand back the IP itself ("10.10.9.45"), a reverse zone
+    name or an IP-shaped label ("10-10-9-45"). Cutting those at the first dot gave
+    hostnames like "10", so they are discarded.
+    """
+    if not name:
+        return None
+    name = str(name).strip().rstrip(".")
+    if not name or name.lower().endswith((".in-addr.arpa", ".ip6.arpa")):
+        return None
+    try:
+        ipaddress.ip_address(name.split("%")[0])
+        return None
+    except ValueError:
+        pass
+    label = name.split(".")[0] if short else name
+    if not label or _IP_LIKE.match(label) or _IP_LIKE.match(name):
+        return None
+    return label
+
+
 def _ptr(ip: str) -> tuple[str, str | None]:
     try:
         name = socket.gethostbyaddr(ip)[0]
-        return ip, name.rstrip(".").split(".")[0] or None
+        return ip, clean_hostname(name)
     except (OSError, UnicodeError):
         return ip, None
 
