@@ -18,7 +18,7 @@ SETTINGS_SCHEMA = {
     "unifi_api_key": {"default": "", "secret": True},
     "unifi_site": {"default": "default"},
     "unifi_verify_tls": {"default": "false"},
-    "snmp_default_community": {"default": "", "secret": True},
+    "snmp_default_community": {"default": ""},  # read-only SNMP communities, shown in the UI
     "offline_after_minutes": {"default": "30"},
 }
 
