@@ -9,6 +9,7 @@ from .network import Network, NetworkMember
 from .misc import Misc
 from .map_layout import MapLayout, MapEdge, Relationship
 from .device import Device, DeviceAddress
+from .discovery import Setting, DiscoveryRun
 
 __all__ = [
     "db",
@@ -27,4 +28,6 @@ __all__ = [
     "Relationship",
     "Device",
     "DeviceAddress",
+    "Setting",
+    "DiscoveryRun",
 ]

@@ -1,0 +1,114 @@
+"""Run with: cd backend && python -m pytest tests"""
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+from app.discovery import topology  # noqa: E402
+from app.discovery.observation import SourceResult  # noqa: E402
+from app.discovery.snmp import SwitchTable  # noqa: E402
+
+R = "aa:00:00:00:00:01"      # router
+S1 = "aa:00:00:00:00:11"     # core switch (Mikrotik), uplink ether1 to router
+S2 = "aa:00:00:00:00:12"     # access switch on S1 ether8, no LLDP
+NAS = "00:11:32:00:00:01"
+PC = "00:11:22:00:00:02"
+TV = "00:11:22:00:00:03"
+
+
+def test_topology_from_forwarding_tables():
+    s1 = SwitchTable(mac=S1, ports={"ether1": {R}, "ether5": {NAS}, "ether8": {S2, PC, TV}})
+    s2 = SwitchTable(mac=S2, ports={"g1": {R, S1, NAS}, "g3": {PC}, "g4": {TV}})
+    result = topology.infer([s1, s2], {R})
+    assert result[S2] == (S1, "ether8")
+    assert result[NAS] == (S1, "ether5")
+    assert result[PC] == (S2, "g3")
+    assert result[TV] == (S2, "g4")
+    assert R not in result
+
+
+def test_topology_prefers_lldp_for_switches():
+    s1 = SwitchTable(mac=S1, ports={"ether1": {R}, "ether8": {S2}},
+                     lldp=[("ether1", R, "port4", "ucg"), ("ether8", S2, "g1", "sw2")])
+    s2 = SwitchTable(mac=S2, ports={"g1": {R, S1}})
+    result = topology.infer([s1, s2], {R})
+    assert result[S1] == (R, "port4")
+    assert result[S2] == (S1, "ether8")
+
+
+class _Fake(BaseHTTPRequestHandler):
+    routes: dict = {}
+
+    def do_GET(self):  # noqa: N802
+        for prefix, body in self.routes.items():
+            if self.path.startswith(prefix):
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture()
+def fake_server():
+    server = HTTPServer(("127.0.0.1", 0), _Fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.fixture()
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
+    from app import config
+    monkeypatch.setattr(config.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path}/t.db")
+    from app import create_app
+    return create_app()
+
+
+def test_engine_merges_sources_with_priority(app, fake_server, monkeypatch):
+    _Fake.routes = {
+        "/api/dhcp/leases/list": {"status": "ok", "response": {"leases": [
+            {"hardwareAddress": "00-11-32-00-00-01", "address": "10.10.9.20", "hostName": "ds920.lan"},
+        ]}},
+        "/proxy/network/api/s/default/stat/device": {"data": [
+            {"mac": R, "ip": "10.10.9.254", "type": "udm", "name": "UCG Fiber", "state": 1},
+        ]},
+        "/proxy/network/api/s/default/stat/sta": {"data": [
+            {"mac": NAS, "ip": "10.10.9.20", "hostname": "Synology-NAS", "is_wired": True,
+             "sw_mac": R, "sw_port": 3, "ipv6_addresses": ["2001:db8::20"]},
+        ]},
+    }
+    from app.discovery import engine, local_scan
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    with app.app_context():
+        for k, v in {"technitium_url": fake_server, "technitium_token": "t", "unifi_url": fake_server,
+                     "unifi_api_key": "k", "rdns_enabled": "false"}.items():
+            Setting.set(k, v)
+        db.session.commit()
+        run = engine.run_discovery()
+        assert run.status == "ok", run.log
+        nas = Device.query.filter_by(mac_address=NAS).one()
+        router = Device.query.filter_by(mac_address=R).one()
+        assert nas.hostname == "ds920"              # Technitium beats UniFi
+        assert nas.hostname_source == "technitium"
+        assert nas.ipv6() == ["2001:db8::20"]
+        assert router.role == "router"
+        assert nas.parent_id == router.id and nas.parent_port == "3"
+        assert nas.online
+        # Second run must not duplicate anything.
+        engine.run_discovery()
+        assert Device.query.count() == 2
+        assert len(nas.addresses) == 2

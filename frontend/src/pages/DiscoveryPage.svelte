@@ -1,0 +1,288 @@
+<script>
+  import { onMount, onDestroy } from "svelte";
+  import { get, put, post } from "../lib/api.js";
+  import { addToast } from "../lib/stores.js";
+
+  let settings = null;
+  let secrets = { technitium_token: "", unifi_api_key: "", snmp_default_community: "" };
+  let status = null;
+  let switches = [];
+  let newSwitchQuery = "";
+  let saving = false;
+  let timer;
+
+  const sourceLabels = {
+    technitium: "Technitium (DHCP)",
+    unifi: "UniFi",
+    arp: "Escaneo ARP / NDP",
+    snmp: "SNMP en switches",
+    dns: "DNS inverso",
+  };
+
+  async function load() {
+    settings = (await get("/discovery/settings")).data;
+    await Promise.all([loadStatus(), loadSwitches()]);
+  }
+
+  async function loadStatus() {
+    status = (await get("/discovery/status")).data;
+  }
+
+  async function loadSwitches() {
+    const res = await get("/devices");
+    switches = res.data
+      .filter((d) => d.role === "switch" || d.role === "router")
+      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: "" }));
+  }
+
+  function asBool(v) {
+    return String(v).toLowerCase() === "true";
+  }
+
+  async function save() {
+    saving = true;
+    try {
+      const body = {
+        discovery_enabled: settings.discovery_enabled,
+        interval_minutes: settings.interval_minutes,
+        scan_subnets: settings.scan_subnets,
+        scan_interface: settings.scan_interface,
+        arp_enabled: settings.arp_enabled,
+        ndp_enabled: settings.ndp_enabled,
+        rdns_enabled: settings.rdns_enabled,
+        offline_after_minutes: settings.offline_after_minutes,
+        technitium_url: settings.technitium_url,
+        unifi_url: settings.unifi_url,
+        unifi_site: settings.unifi_site,
+        unifi_verify_tls: settings.unifi_verify_tls,
+      };
+      // Secrets are only sent when typed, so saving does not wipe them.
+      for (const [k, v] of Object.entries(secrets)) if (v) body[k] = v;
+      settings = (await put("/discovery/settings", body)).data;
+      secrets = { technitium_token: "", unifi_api_key: "", snmp_default_community: "" };
+      addToast("Ajustes guardados", "success");
+    } catch (e) {
+      addToast(e.message, "error");
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function clearSecret(key) {
+    settings = (await put("/discovery/settings", { [key]: "" })).data;
+    addToast("Clave borrada", "success");
+  }
+
+  async function runNow() {
+    try {
+      await post("/discovery/run", {});
+      addToast("Descubrimiento en marcha", "info");
+      setTimeout(loadStatus, 1000);
+    } catch (e) {
+      addToast(e.message, "error");
+    }
+  }
+
+  async function saveSwitch(sw) {
+    const body = { management_ip: sw.management_ip || null, snmp_version: sw.snmp_version || "2c", role: sw.role };
+    if (sw._community) body.snmp_community = sw._community;
+    try {
+      await put(`/devices/${sw.id}`, body);
+      addToast(`${sw.display_name} guardado`, "success");
+      await loadSwitches();
+    } catch (e) {
+      addToast(e.message, "error");
+    }
+  }
+
+  async function addSwitch() {
+    const q = newSwitchQuery.trim();
+    if (!q) return;
+    const res = await get(`/devices?q=${encodeURIComponent(q)}`);
+    if (res.count !== 1) {
+      addToast(res.count ? "Hay varios equipos que coinciden, afina la búsqueda" : "No encuentro ese equipo", "error");
+      return;
+    }
+    await put(`/devices/${res.data[0].id}`, { role: "switch" });
+    newSwitchQuery = "";
+    await loadSwitches();
+  }
+
+  function fmt(ts) {
+    return ts ? new Date(ts.endsWith("Z") || ts.includes("+") ? ts : ts + "Z").toLocaleString() : "—";
+  }
+
+  onMount(() => {
+    load().catch((e) => addToast(e.message, "error"));
+    timer = setInterval(() => loadStatus().catch(() => {}), 5000);
+  });
+  onDestroy(() => clearInterval(timer));
+</script>
+
+<div class="discovery-page">
+  <header class="page-header">
+    <h2>Descubrimiento de la LAN</h2>
+    <button on:click={runNow} disabled={status?.running} aria-busy={status?.running}>
+      {status?.running ? "Escaneando…" : "Ejecutar ahora"}
+    </button>
+  </header>
+
+  {#if status}
+    <article>
+      <header><strong>Última ejecución</strong></header>
+      {#if status.last_run}
+        <p>
+          {fmt(status.last_run.started_at)} · estado <code>{status.last_run.status}</code> ·
+          {status.last_run.devices_seen} equipos en línea · {status.last_run.devices_new} nuevos
+        </p>
+        <table>
+          <tbody>
+            {#each Object.entries(status.last_run.log) as [name, s]}
+              <tr>
+                <td>{sourceLabels[name] || name}</td>
+                <td>
+                  {#if s.skipped}<span class="muted">sin configurar</span>
+                  {:else if s.ok}<span class="ok">OK</span>{#if s.count !== undefined} · {s.count}{/if}
+                  {:else}<span class="err">Error</span> {s.error || ""}{/if}
+                  {#if s.switches}
+                    <ul>
+                      {#each Object.entries(s.switches) as [sw, r]}
+                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP` : r.error}</li>
+                      {/each}
+                    </ul>
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p class="muted">Todavía no se ha ejecutado.</p>
+      {/if}
+      {#each Object.entries(status.tools) as [tool, present]}
+        {#if !present}<p class="err">Falta la herramienta <code>{tool}</code> en el contenedor.</p>{/if}
+      {/each}
+    </article>
+  {/if}
+
+  {#if settings}
+    <form on:submit|preventDefault={save}>
+      <article>
+        <header><strong>General</strong></header>
+        <label>
+          <input type="checkbox" checked={asBool(settings.discovery_enabled)}
+            on:change={(e) => (settings.discovery_enabled = e.target.checked ? "true" : "false")} />
+          Descubrimiento automático activado
+        </label>
+        <div class="grid">
+          <label>Cada cuántos minutos
+            <input type="number" min="1" bind:value={settings.interval_minutes} /></label>
+          <label>Marcar como desconectado tras (min)
+            <input type="number" min="1" bind:value={settings.offline_after_minutes} /></label>
+        </div>
+      </article>
+
+      <article>
+        <header><strong>Technitium (DHCP)</strong> <small>fuente preferida para nombres</small></header>
+        <div class="grid">
+          <label>URL<input placeholder="http://10.10.9.1:5380" bind:value={settings.technitium_url} /></label>
+          <label>Token
+            <input type="password" autocomplete="off" bind:value={secrets.technitium_token}
+              placeholder={settings.technitium_token_set ? "•••••• (guardado)" : "Pega el token"} />
+          </label>
+        </div>
+        {#if settings.technitium_token_set}
+          <button type="button" class="secondary outline small" on:click={() => clearSecret("technitium_token")}>Borrar token</button>
+        {/if}
+      </article>
+
+      <article>
+        <header><strong>UniFi</strong> <small>clientes y puerto por el que se conectan</small></header>
+        <div class="grid">
+          <label>URL del gateway<input placeholder="https://10.10.9.254" bind:value={settings.unifi_url} /></label>
+          <label>Sitio<input bind:value={settings.unifi_site} /></label>
+        </div>
+        <label>Clave API
+          <input type="password" autocomplete="off" bind:value={secrets.unifi_api_key}
+            placeholder={settings.unifi_api_key_set ? "•••••• (guardada)" : "Pega la clave API"} />
+        </label>
+        <label>
+          <input type="checkbox" checked={asBool(settings.unifi_verify_tls)}
+            on:change={(e) => (settings.unifi_verify_tls = e.target.checked ? "true" : "false")} />
+          Verificar el certificado TLS (déjalo desmarcado con el certificado autofirmado de fábrica)
+        </label>
+        {#if settings.unifi_api_key_set}
+          <button type="button" class="secondary outline small" on:click={() => clearSecret("unifi_api_key")}>Borrar clave</button>
+        {/if}
+      </article>
+
+      <article>
+        <header><strong>Escaneo local</strong></header>
+        <div class="grid">
+          <label>Subredes (vacío = las del host)<input placeholder="10.10.0.0/16" bind:value={settings.scan_subnets} /></label>
+          <label>Interfaz (vacío = automática)<input placeholder="eth0" bind:value={settings.scan_interface} /></label>
+        </div>
+        {#each [["arp_enabled", "ARP (IPv4)"], ["ndp_enabled", "NDP (IPv6)"], ["rdns_enabled", "DNS inverso para nombres"]] as [key, label]}
+          <label>
+            <input type="checkbox" checked={asBool(settings[key])}
+              on:change={(e) => (settings[key] = e.target.checked ? "true" : "false")} />
+            {label}
+          </label>
+        {/each}
+      </article>
+
+      <article>
+        <header><strong>SNMP</strong></header>
+        <label>Comunidad por defecto (para switches sin una propia)
+          <input type="password" autocomplete="off" bind:value={secrets.snmp_default_community}
+            placeholder={settings.snmp_default_community_set ? "•••••• (guardada)" : "p. ej. public"} />
+        </label>
+      </article>
+
+      <button type="submit" aria-busy={saving} disabled={saving}>Guardar ajustes</button>
+    </form>
+
+    <article>
+      <header><strong>Switches y router</strong> <small>los que tengan SNMP darán la topología</small></header>
+      {#if switches.length}
+        <table>
+          <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Comunidad SNMP</th><th>Versión</th><th></th></tr></thead>
+          <tbody>
+            {#each switches as sw (sw.id)}
+              <tr>
+                <td>{sw.display_name}<br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
+                <td><select bind:value={sw.role}><option value="router">router</option><option value="switch">switch</option><option value="host">no es switch</option></select></td>
+                <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
+                <td><input type="password" autocomplete="off" bind:value={sw._community}
+                  placeholder={sw.has_snmp_community ? "•••••• (propia)" : "por defecto"} /></td>
+                <td><select bind:value={sw.snmp_version}><option value="2c">2c</option><option value="1">1</option></select></td>
+                <td><button class="small" on:click={() => saveSwitch(sw)}>Guardar</button></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p class="muted">Aún no hay switches. Lanza un descubrimiento y marca aquí los tuyos.</p>
+      {/if}
+      <form class="add-switch" on:submit|preventDefault={addSwitch}>
+        <input placeholder="IP, MAC o nombre de un switch" bind:value={newSwitchQuery} />
+        <button type="submit" class="secondary">Marcar como switch</button>
+      </form>
+    </article>
+  {/if}
+</div>
+
+<style>
+  .discovery-page { max-width: 1100px; }
+  .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+  .page-header h2 { margin: 0; }
+  .muted { color: var(--pico-muted-color); }
+  .ok { color: var(--pico-ins-color); font-weight: 600; }
+  .err { color: var(--pico-del-color); }
+  .small { padding: 0.25rem 0.6rem; font-size: 0.85rem; width: auto; }
+  td input, td select { margin: 0; padding: 0.3rem 0.5rem; height: auto; }
+  td ul { margin: 0.3rem 0 0; }
+  .add-switch { display: flex; gap: 0.5rem; margin-top: 1rem; }
+  .add-switch input { margin: 0; }
+  .add-switch button { width: auto; margin: 0; white-space: nowrap; }
+</style>

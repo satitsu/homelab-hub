@@ -12,6 +12,15 @@ RUN npm run build
 FROM python:3.14-alpine
 WORKDIR /app
 
+# Tools for LAN discovery: ARP/NDP scans, neighbour tables and SNMP polling of switches.
+RUN apk add --no-cache iproute2 iputils arp-scan net-snmp-tools
+
+# MAC vendor database (Wireshark manuf). Refresh it by rebuilding the image.
+RUN mkdir -p /app/oui && \
+    (wget -q -O /app/oui/manuf https://www.wireshark.org/download/automated/data/manuf || \
+     echo "WARNING: could not download the MAC vendor database" >&2)
+ENV OUI_FILE=/app/oui/manuf
+
 COPY backend/requirements.txt .
 RUN --mount=from=ghcr.io/astral-sh/uv,source=/uv,target=/bin/uv \
     uv pip install --system --compile-bytecode --no-cache-dir -r requirements.txt
