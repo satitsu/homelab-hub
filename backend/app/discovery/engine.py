@@ -156,16 +156,26 @@ def _run() -> DiscoveryRun:
 
     # SNMP topology
     switches = Device.query.filter(Device.role.in_(["switch", "router", "ap"])).all()
-    default_community = Setting.get("snmp_default_community")
+    # The default may list several communities ("mine,public"); they are tried in order.
+    defaults = [c.strip() for c in Setting.get("snmp_default_community").split(",") if c.strip()]
     tables, snmp_status = [], {}
     for sw in switches:
-        community = sw.snmp_community or default_community
+        candidates = [sw.snmp_community] if sw.snmp_community else defaults
         host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
-        if not community or not host or sw.role == "ap" and not sw.snmp_community:
+        if not candidates or not host or sw.role == "ap" and not sw.snmp_community:
             continue
-        table = snmp.poll(host, community, sw.mac_address, sw.snmp_version or "2c")
-        snmp_status[sw.display_name] = {"ok": table.ok, "error": table.error,
-                                        "ports": len(table.ports), "lldp": len(table.lldp)}
+        table, used = None, None
+        for i, community in enumerate(candidates):
+            table = snmp.poll(host, community, sw.mac_address, sw.snmp_version or "2c")
+            if table.ok:
+                used = i
+                break
+        status = {"ok": table.ok, "error": table.error, "ports": len(table.ports), "lldp": len(table.lldp)}
+        if table.ok and not sw.snmp_community and len(candidates) > 1:
+            status["community"] = f"{used + 1} de {len(candidates)}"
+        elif not table.ok and len(candidates) > 1:
+            status["error"] = f"ninguna de las {len(candidates)} comunidades responde en {host}"
+        snmp_status[sw.display_name] = status
         if table.ok:
             tables.append(table)
             if table.sysname:

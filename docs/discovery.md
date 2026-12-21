@@ -32,9 +32,10 @@ manual > LLDP > SNMP > UniFi. Si colocas un equipo a mano, el descubrimiento ya 
 
 ## SNMP en los switches
 
-Activa SNMP v2c de **solo lectura** y, si el switch lo permite, LLDP. Usa la misma
-comunidad en todos y ponla como "Comunidad por defecto" en Homelab Hub; si algún switch
-tiene otra, se puede poner por switch.
+Activa SNMP v2c de **solo lectura** y, si el switch lo permite, LLDP. En
+"Comunidades por defecto" puedes poner varias separadas por comas (p. ej.
+`micomunidad,public`): en cada switch se prueban en orden hasta que una responde. Si
+un switch usa otra distinta, ponla en su casilla de la tabla de switches.
 
 **MikroTik (RouterOS):**
 

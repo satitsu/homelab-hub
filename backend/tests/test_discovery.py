@@ -122,3 +122,27 @@ def test_clean_hostname_drops_addresses():
     assert clean_hostname("10") is None
     assert clean_hostname("ds920.lan") == "ds920"
     assert clean_hostname("Mr. Robot", short=False) == "Mr. Robot"
+
+
+def test_snmp_tries_default_communities_in_order(app, monkeypatch):
+    from app.discovery import engine, local_scan, snmp as snmp_mod
+    from app.models import Device, Setting, db
+    tried = []
+
+    def fake_poll(host, community, mac, version="2c"):
+        tried.append(community)
+        if community == "public":
+            return SwitchTable(mac=mac, sysname="sw1", ports={"1": {NAS}})
+        return SwitchTable(mac=mac, ok=False, error="timeout")
+
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    monkeypatch.setattr(snmp_mod, "poll", fake_poll)
+    with app.app_context():
+        Setting.set("snmp_default_community", "mine, public")
+        Setting.set("rdns_enabled", "false")
+        db.session.add(Device(mac_address=S1, role="switch", management_ip="10.0.0.2"))
+        db.session.commit()
+        run = engine.run_discovery()
+        assert tried == ["mine", "public"]
+        status = json.loads(run.log)["snmp"]["switches"]
+        assert list(status.values())[0]["community"] == "2 de 2"

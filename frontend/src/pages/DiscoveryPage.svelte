@@ -147,7 +147,7 @@
                   {#if s.switches}
                     <ul>
                       {#each Object.entries(s.switches) as [sw, r]}
-                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP` : r.error}</li>
+                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP${r.community ? ` · comunidad ${r.community}` : ""}` : r.error}</li>
                       {/each}
                     </ul>
                   {/if}
@@ -233,9 +233,9 @@
 
       <article>
         <header><strong>SNMP</strong></header>
-        <label>Comunidad por defecto (para switches sin una propia)
+        <label>Comunidades por defecto, separadas por comas (se prueban en orden en los switches sin una propia)
           <input type="password" autocomplete="off" bind:value={secrets.snmp_default_community}
-            placeholder={settings.snmp_default_community_set ? "•••••• (guardada)" : "p. ej. public"} />
+            placeholder={settings.snmp_default_community_set ? "•••••• (guardadas)" : "p. ej. micomunidad,public"} />
         </label>
       </article>
 
