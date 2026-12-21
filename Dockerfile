@@ -13,7 +13,12 @@ FROM python:3.14-alpine
 WORKDIR /app
 
 # Tools for LAN discovery: ARP/NDP scans, neighbour tables and SNMP polling of switches.
-RUN apk add --no-cache iproute2 iputils arp-scan net-snmp-tools
+# arp-scan is optional (not in every Alpine release); without it the scan falls back to a ping sweep.
+RUN apk add --no-cache iproute2 iputils net-snmp-tools && \
+    (apk add --no-cache arp-scan || \
+     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community arp-scan || \
+     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/testing arp-scan || \
+     echo "WARNING: arp-scan not available, using ping sweep" >&2)
 
 # MAC vendor database (Wireshark manuf). Refresh it by rebuilding the image.
 RUN mkdir -p /app/oui && \
