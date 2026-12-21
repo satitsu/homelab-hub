@@ -113,7 +113,16 @@ def list_devices():
         query = query.filter(Device.role == request.args["role"])
     items = query.all()
     items.sort(key=lambda d: d.display_name.lower())
-    return jsonify(data=[d.to_dict() for d in items], count=len(items))
+    names = {}
+    if items:
+        rows = Device.query.with_entities(Device.id, Device.alias, Device.hostname, Device.mac_address).all()
+        names = {r.id: r.alias or r.hostname or r.mac_address for r in rows}
+    data = []
+    for d in items:
+        row = d.to_dict()
+        row["parent_name"] = names.get(d.parent_id)
+        data.append(row)
+    return jsonify(data=data, count=len(items))
 
 
 @bp.route("/tree", methods=["GET"])

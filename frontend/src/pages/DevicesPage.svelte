@@ -1,0 +1,250 @@
+<script>
+  import { onMount, onDestroy } from "svelte";
+  import { querystring, replace } from "svelte-spa-router";
+  import { get } from "../lib/api.js";
+  import { addToast } from "../lib/stores.js";
+  import { brandIcon, genericIcon, probeImage } from "../lib/deviceIcons.js";
+  import DevicePanel from "../components/lan/DevicePanel.svelte";
+
+  let all = [];          // every device, for the panel's "hangs from" list
+  let rows = [];         // devices matching the search
+  let search = new URLSearchParams($querystring || "").get("q") || "";
+  let onlyOnline = false;
+  let role = "";
+  let sortKey = "ip";
+  let sortDir = 1;
+  let selectedId = null;
+  let loading = true;
+  let icons = {};
+  let debounce;
+  let refreshTimer;
+
+  const ROLE_LABELS = { router: "router", switch: "switch", ap: "punto de acceso", host: "equipo" };
+
+  function ipKey(ip) {
+    if (!ip) return [Infinity];
+    return ip.split(".").map(Number);
+  }
+
+  function cmp(a, b) {
+    if (Array.isArray(a)) {
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if ((a[i] ?? -1) !== (b[i] ?? -1)) return (a[i] ?? -1) - (b[i] ?? -1);
+      }
+      return 0;
+    }
+    return String(a ?? "").localeCompare(String(b ?? ""), "es", { numeric: true });
+  }
+
+  const SORTERS = {
+    name: (d) => d.display_name.toLowerCase(),
+    ip: (d) => ipKey(d.ipv4?.[0]),
+    mac: (d) => d.mac_address,
+    vendor: (d) => (d.vendor || "~").toLowerCase(),
+    parent: (d) => `${d.parent_name || "~"} ${d.parent_port || ""}`,
+    seen: (d) => d.last_seen || "",
+    state: (d) => (d.online ? 0 : 1),
+  };
+
+  $: sorted = [...rows].sort((a, b) => sortDir * cmp(SORTERS[sortKey](a), SORTERS[sortKey](b)));
+  $: shown = sorted.filter((d) => (!onlyOnline || d.online) && (!role || d.role === role));
+  $: onlineCount = rows.filter((d) => d.online).length;
+  $: selected = all.find((d) => d.id === selectedId) || null;
+
+  function setSort(key) {
+    if (sortKey === key) sortDir = -sortDir;
+    else { sortKey = key; sortDir = key === "seen" ? -1 : 1; }
+  }
+
+  async function load() {
+    try {
+      const [res, everything] = await Promise.all([
+        get(`/devices${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ""}`),
+        search.trim() ? get("/devices") : null,
+      ]);
+      rows = res.data;
+      all = everything ? everything.data : res.data;
+      resolveIcons(rows);
+    } catch (e) {
+      addToast(e.message, "error");
+    } finally {
+      loading = false;
+    }
+  }
+
+  function resolveIcons(list) {
+    for (const d of list) {
+      if (icons[d.id]) continue;
+      icons[d.id] = genericIcon(d);
+      probeImage(brandIcon(d)).then((url) => { if (url) icons = { ...icons, [d.id]: url }; });
+    }
+    icons = icons;
+  }
+
+  function onSearch() {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      replace(search.trim() ? `/devices?q=${encodeURIComponent(search.trim())}` : "/devices");
+      load();
+    }, 250);
+  }
+
+  function fmtAgo(ts) {
+    if (!ts) return "—";
+    const t = new Date(/Z|\+/.test(ts) ? ts : ts + "Z");
+    const mins = Math.round((Date.now() - t) / 60000);
+    if (mins < 1) return "ahora";
+    if (mins < 60) return `hace ${mins} min`;
+    if (mins < 48 * 60) return `hace ${Math.round(mins / 60)} h`;
+    return t.toLocaleDateString();
+  }
+
+  function bestIpv6(d) {
+    const list = d.addresses?.filter((a) => a.family === 6) || [];
+    const pick = list.find((a) => a.scope === "global") || list.find((a) => a.scope === "ula") || list[0];
+    return pick ? { address: pick.address, more: list.length - 1 } : null;
+  }
+
+  function exportCsv() {
+    const header = ["Nombre", "Alias", "Hostname", "MAC", "IPv4", "IPv6", "Fabricante", "Rol", "Conectado a", "Puerto", "En línea", "Última vez"];
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = shown.map((d) => [
+      d.display_name, d.alias, d.hostname, d.mac_address, (d.ipv4 || []).join(" "), (d.ipv6 || []).join(" "),
+      d.vendor, d.role, d.parent_name, d.parent_port, d.online ? "sí" : "no", d.last_seen,
+    ].map(esc).join(","));
+    const blob = new Blob(["\ufeff" + [header.map(esc).join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `equipos-lan-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function highlight(text) {
+    const q = search.trim();
+    const s = String(text ?? "");
+    const esc = (v) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    if (!q) return esc(s);
+    const i = s.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) return esc(s);
+    return esc(s.slice(0, i)) + "<mark>" + esc(s.slice(i, i + q.length)) + "</mark>" + esc(s.slice(i + q.length));
+  }
+
+  onMount(() => {
+    load();
+    refreshTimer = setInterval(load, 60000);
+  });
+  onDestroy(() => { clearInterval(refreshTimer); clearTimeout(debounce); });
+</script>
+
+<div class="devices-page">
+  <div class="toolbar">
+    <h2>Equipos</h2>
+    <input type="search" placeholder="Buscar por hostname, alias, IP o MAC" bind:value={search} on:input={onSearch} />
+    <select bind:value={role}>
+      <option value="">Todos los tipos</option>
+      <option value="router">Router</option>
+      <option value="switch">Switches</option>
+      <option value="ap">Puntos de acceso</option>
+      <option value="host">Equipos</option>
+    </select>
+    <label class="toggle"><input type="checkbox" bind:checked={onlyOnline} /> Solo en línea</label>
+    <button class="secondary" on:click={exportCsv} disabled={!shown.length}>Exportar CSV</button>
+  </div>
+  <p class="count">
+    {shown.length} {shown.length === 1 ? "equipo" : "equipos"}{#if search.trim()}{" "}que coinciden con «{search.trim()}»{/if}
+    · {onlineCount} en línea
+  </p>
+
+  <div class="body">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th class="sortable" on:click={() => setSort("name")}>Nombre {sortKey === "name" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+            <th class="sortable" on:click={() => setSort("ip")}>IPv4 {sortKey === "ip" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+            <th>IPv6</th>
+            <th class="sortable" on:click={() => setSort("mac")}>MAC {sortKey === "mac" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+            <th class="sortable" on:click={() => setSort("vendor")}>Fabricante {sortKey === "vendor" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+            <th class="sortable" on:click={() => setSort("parent")}>Conectado a {sortKey === "parent" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+            <th class="sortable" on:click={() => setSort("seen")}>Visto {sortKey === "seen" ? (sortDir > 0 ? "▲" : "▼") : ""}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each shown as d (d.id)}
+            {@const v6 = bestIpv6(d)}
+            <tr class:selected={d.id === selectedId} class:offline={!d.online} on:click={() => (selectedId = d.id)}>
+              <td class="icon-cell">
+                <span class="state" class:on={d.online} title={d.online ? "En línea" : "Desconectado"}></span>
+                <img src={icons[d.id]} alt="" width="22" height="22" />
+              </td>
+              <td>
+                <div class="name">{@html highlight(d.display_name)}</div>
+                {#if d.alias && d.hostname}<small class="muted">{@html highlight(d.hostname)}</small>{/if}
+                {#if d.role !== "host"}<small class="role">{ROLE_LABELS[d.role] || d.role}</small>{/if}
+              </td>
+              <td>
+                {#each d.ipv4 || [] as ip}<div><code>{@html highlight(ip)}</code></div>{:else}<span class="muted">—</span>{/each}
+              </td>
+              <td>
+                {#if v6}<code class="v6">{@html highlight(v6.address)}</code>{#if v6.more > 0} <small class="muted">+{v6.more}</small>{/if}
+                {:else}<span class="muted">—</span>{/if}
+              </td>
+              <td><code>{@html highlight(d.mac_address)}</code></td>
+              <td>{d.vendor || ""}</td>
+              <td>
+                {#if d.parent_name}{d.parent_name}{#if d.parent_port} <small class="muted">· {d.parent_port}</small>{/if}
+                {:else if d.role === "router"}<span class="muted">—</span>
+                {:else}<span class="warn">sin ubicar</span>{/if}
+              </td>
+              <td class="nowrap">{fmtAgo(d.last_seen)}</td>
+            </tr>
+          {:else}
+            <tr><td colspan="8" class="empty">
+              {#if loading}Cargando…{:else if search.trim()}Nada coincide con «{search.trim()}».{:else}Todavía no hay equipos. Lanza un escaneo en <a href="#/discovery">Descubrimiento</a>.{/if}
+            </td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if selected}
+      <DevicePanel device={selected} devices={all} on:close={() => (selectedId = null)} on:saved={load} />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .devices-page { display: flex; flex-direction: column; height: calc(100vh - 110px); }
+  .toolbar { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+  .toolbar h2 { margin: 0 1rem 0 0; font-size: 1.3rem; }
+  .toolbar input[type="search"] { flex: 1; min-width: 240px; margin: 0; }
+  .toolbar select { width: auto; margin: 0; }
+  .toolbar button { width: auto; margin: 0; padding: 0.4rem 0.8rem; }
+  .toggle { display: flex; align-items: center; gap: 0.3rem; margin: 0; white-space: nowrap; }
+  .toggle input { margin: 0; }
+  .count { font-size: 0.85rem; color: #64748b; margin: 0.4rem 0; }
+  .body { flex: 1; display: flex; gap: 0.75rem; min-height: 0; }
+  .table-wrap { flex: 1; overflow: auto; }
+  table { font-size: 0.85rem; margin: 0; }
+  th { position: sticky; top: 0; background: var(--pico-background-color, #fff); z-index: 1; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  td { vertical-align: top; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { background: rgba(37, 99, 235, 0.05); }
+  tr.selected td { background: rgba(37, 99, 235, 0.12); }
+  tr.offline td { opacity: 0.6; }
+  .icon-cell { white-space: nowrap; width: 48px; }
+  .icon-cell img { vertical-align: middle; object-fit: contain; }
+  .state { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; margin-right: 4px; vertical-align: middle; }
+  .state.on { background: #16a34a; }
+  .name { font-weight: 600; }
+  .muted { color: #64748b; }
+  .warn { color: #b45309; }
+  .role { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 4px; background: #e0f2fe; color: #075985; font-size: 0.7rem; }
+  code { font-size: 0.8rem; white-space: nowrap; }
+  code.v6 { white-space: normal; word-break: break-all; }
+  .nowrap { white-space: nowrap; }
+  .empty { text-align: center; color: #64748b; padding: 2rem; }
+  :global(.devices-page mark) { background: #fde68a; padding: 0; }
+</style>
