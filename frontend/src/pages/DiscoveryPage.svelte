@@ -115,7 +115,7 @@
 
   onMount(() => {
     load().catch((e) => addToast(e.message, "error"));
-    timer = setInterval(() => loadStatus().catch(() => {}), 5000);
+    timer = setInterval(() => { if (!document.hidden) loadStatus().catch(() => {}); }, 5000);
   });
   onDestroy(() => clearInterval(timer));
 </script>

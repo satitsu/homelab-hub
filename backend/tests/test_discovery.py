@@ -146,3 +146,19 @@ def test_snmp_tries_default_communities_in_order(app, monkeypatch):
         assert tried == ["mine", "public"]
         status = json.loads(run.log)["snmp"]["switches"]
         assert list(status.values())[0]["community"] == "2 de 2"
+
+
+def test_duplicate_router_is_folded(app):
+    from app.discovery.engine import merge_duplicate_routers
+    from app.models import Device, db
+    from app.routes.devices import add_address
+    with app.app_context():
+        a = Device(mac_address=R, role="router", hostname="ucg"); b = Device(mac_address="aa:00:00:00:00:02", role="router", hostname="ucg")
+        db.session.add_all([a, b]); db.session.flush()
+        child = Device(mac_address=NAS, role="host", parent_id=b.id); db.session.add(child)
+        x = Device(mac_address=PC, role="host", parent_id=b.id); db.session.add(x)
+        y = Device(mac_address=TV, role="host", parent_id=a.id); db.session.add(y)
+        db.session.flush()
+        # b has more children, so b is kept and a folds into it
+        assert merge_duplicate_routers() == 1
+        assert a.role == "host" and a.parent_id == b.id and y.parent_id == b.id

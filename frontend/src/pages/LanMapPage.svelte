@@ -19,6 +19,7 @@
   let layoutMode = localStorage.getItem("lanMapLayout") || "radial";
   let loading = true;
   let refreshTimer;
+  let lastSignature = "";
 
   const UNPLACED_ID = "unplaced";
 
@@ -97,6 +98,7 @@
         "text-background-color": "#ffffff",
         "text-background-opacity": 0.85,
         "text-background-padding": 1,
+        "min-zoomed-font-size": 7, // hide labels when zoomed far out (big speed-up with many devices)
       },
     },
     { selector: "node[online = 1]", style: { "border-color": "#16a34a" } },
@@ -194,11 +196,21 @@
   async function load({ keepView = false } = {}) {
     try {
       const tree = (await get("/devices/tree")).data;
+      // Periodic refreshes only redraw when something changed, so the map does not
+      // re-layout (and jump) every two minutes for nothing.
+      const signature = JSON.stringify([tree, onlyOnline]);
+      if (keepView && cy && signature === lastSignature) return;
+      lastSignature = signature;
       const elements = buildElements(tree);
       const pan = cy?.pan();
       const zoom = cy?.zoom();
       if (!cy) {
-        cy = cytoscape({ container, elements, style, minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3 });
+        const big = elements.nodes.length > 120;
+        cy = cytoscape({
+          container, elements, style, minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3,
+          // Large networks: draw a cached bitmap while panning/zooming instead of every node.
+          textureOnViewport: big, hideEdgesOnViewport: big, motionBlur: false, pixelRatio: 1,
+        });
         cy.on("tap", "node", (e) => {
           const id = e.target.id();
           selectedId = id === UNPLACED_ID ? null : Number(id);
@@ -255,7 +267,7 @@
   onMount(async () => {
     await tick();
     await load();
-    refreshTimer = setInterval(() => load({ keepView: true }), 120000);
+    refreshTimer = setInterval(() => { if (!document.hidden) load({ keepView: true }); }, 120000);
   });
   onDestroy(() => {
     clearInterval(refreshTimer);
@@ -277,7 +289,7 @@
       <input type="checkbox" bind:checked={onlyOnline} on:change={() => load({ keepView: true })} />
       Solo en línea
     </label>
-    <div class="layout-switch" role="group">
+    <div class="layout-switch">
       <button class:active={layoutMode === "radial"} on:click={() => setLayout("radial")}>Radial</button>
       <button class:active={layoutMode === "tree"} on:click={() => setLayout("tree")}>Árbol</button>
     </div>
@@ -313,7 +325,7 @@
   .toggle { display: flex; align-items: center; gap: 0.3rem; margin: 0; white-space: nowrap; }
   .toggle input { margin: 0; }
   .layout-switch { display: flex; }
-  .layout-switch button { border-radius: 0; background: transparent; color: var(--pico-primary); }
+  .layout-switch button { border-radius: 0; background: transparent; color: var(--pico-primary); width: auto; border: 1px solid var(--pico-primary); }
   .layout-switch button:first-child { border-radius: 6px 0 0 6px; }
   .layout-switch button:last-child { border-radius: 0 6px 6px 0; }
   .layout-switch button.active { background: var(--pico-primary); color: #fff; }

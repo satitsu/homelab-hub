@@ -74,6 +74,29 @@ def drop_address_hostnames() -> int:
     return fixed
 
 
+def merge_duplicate_routers() -> int:
+    """A gateway can show up with two MACs (e.g. the UCG's LAN and switch MACs): one marked
+    as router from the default route, the other by UniFi. Keep one router; the others hang
+    from it as "same device", and their children move to it."""
+    routers = Device.query.filter_by(role="router").all()
+    if len(routers) < 2:
+        return 0
+    routers.sort(key=lambda r: (-len(r.children), r.id))
+    keep, merged = routers[0], 0
+    keep_ips = set(keep.ipv4())
+    for other in routers[1:]:
+        same_name = other.display_name.strip().lower() == keep.display_name.strip().lower()
+        if not (same_name or keep_ips & set(other.ipv4())):
+            continue  # genuinely another router
+        for child in list(other.children):
+            if not child.parent_locked:
+                child.parent_id = keep.id
+        other.role = "host"
+        other.parent_id, other.parent_port, other.parent_source = keep.id, "misma máquina", "unifi"
+        merged += 1
+    return merged
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -99,7 +122,7 @@ def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int
             device.set_field("device_type", obs.device_type, obs.source)
         if obs.vendor and not device.vendor:
             device.vendor = obs.vendor
-        if obs.role and device.role == "host":
+        if obs.role and device.role == "host" and device.parent_port != "misma máquina":
             device.role = obs.role
         if obs.online:
             device.last_seen = now
@@ -153,6 +176,8 @@ def _run() -> DiscoveryRun:
             match = next((d for d in Device.query.all() if gw in d.ipv4()), None)
             if match:
                 match.role = "router"
+
+    merge_duplicate_routers()
 
     # Save now: SNMP polling below can take a while (timeouts), and with SQLite an open
     # write transaction would block every save from the UI until the run ends.
