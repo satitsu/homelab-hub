@@ -328,7 +328,10 @@ def _run() -> DiscoveryRun:
                 new += 1
             source = "lldp" if mac in lldp_children and device.role in ("switch", "router", "ap") else (
                 "web" if parent_mac in web_macs else "snmp")
-            _set_parent(device, by_mac.get(parent_mac), port, source)
+            # LLDP names the router by its chassis MAC, which may be one of the extra
+            # entries folded into it (e.g. the UCG's WAN MAC): hang from the router itself.
+            parent = root if parent_mac in routers and root is not None else by_mac.get(parent_mac)
+            _set_parent(device, parent, port, source)
         # MACs that every switch sees only on its uplink are above all of them: plugged into
         # the router (or an unmanaged switch on it). Hang them from the router, as a weak
         # guess that UniFi or a manual placement can still improve, and drop the switch
@@ -344,6 +347,9 @@ def _run() -> DiscoveryRun:
 
     db.session.flush()
     hang_from_opaque_switches({t.mac for t in tables})
+
+    # Anything that still hangs from an extra router entry moves to the router itself.
+    merge_duplicate_routers()
 
     # Vendor and reverse DNS
     devices = Device.query.all()
