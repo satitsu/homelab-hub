@@ -140,6 +140,8 @@ def _poll_web(sw: Device, host: str | None) -> "tuple[snmp.SwitchTable | None, d
     def failed(error):
         return None, {"ok": False, "error": error}
 
+    if sw.web_driver == webswitch.NO_TABLE:
+        return None, {"ok": True, "note": "sin tabla MAC: lo que cuelga de él se deduce"}
     if not host:
         return failed("falta la IP de gestión")
     if not sw.web_password:
@@ -294,6 +296,8 @@ def _run() -> DiscoveryRun:
                 used = i
                 break
         status = {"ok": table.ok, "error": table.error, "ports": len(table.ports), "lldp": len(table.lldp)}
+        if table.ok and not table.ports and sw.role == "switch":
+            status["note"] = "responde por SNMP, pero no publica su tabla MAC"
         if table.ok:
             status["login"] = table.credential.label() + (f", {used + 1} de {len(candidates)}" if not own else "")
             if own and own.version == "3":
@@ -346,7 +350,7 @@ def _run() -> DiscoveryRun:
                         device.parent_id, device.parent_port, device.parent_source = root.id, None, "fdb"
 
     db.session.flush()
-    hang_from_opaque_switches({t.mac for t in tables})
+    hang_from_opaque_switches({t.mac for t in tables if t.ports})
 
     # Anything that still hangs from an extra router entry moves to the router itself.
     merge_duplicate_routers()

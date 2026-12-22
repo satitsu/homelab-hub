@@ -17,7 +17,7 @@ import re
 
 from sqlalchemy import func, or_
 
-from ..discovery.webswitch import DRIVERS
+from ..discovery.webswitch import DRIVERS, NO_TABLE
 from ..models import db, Device, DeviceAddress
 from ..models.device import ROLES, normalize_mac
 
@@ -65,8 +65,8 @@ def _apply_user_edit(device: Device, data: dict) -> None:
             raise ValueError(f"role must be one of {', '.join(ROLES)}")
         if key in ("snmp_community", "snmp_v3_user", "snmp_v3_auth_proto", "snmp_v3_priv_proto", "web_driver", "web_user") and value == "":
             value = None
-        if key == "web_driver" and value and value not in DRIVERS:
-            raise ValueError(f"web_driver must be one of {', '.join(DRIVERS)}")
+        if key == "web_driver" and value and value not in (*DRIVERS, NO_TABLE):
+            raise ValueError(f"web_driver must be one of {', '.join((*DRIVERS, NO_TABLE))}")
         if key in ("snmp_v3_auth_pass", "snmp_v3_priv_pass", "web_password"):
             if value is None:
                 continue  # not sent = keep the stored password

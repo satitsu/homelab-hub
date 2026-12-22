@@ -4,11 +4,10 @@ There is no documented API: each driver repeats the requests that the switch's w
 makes. Drivers only log in, read and log out. A firmware update can break them.
 """
 import base64
-import http.cookiejar
+import http.client
 import json
-import urllib.error
+import socket
 import urllib.parse
-import urllib.request
 
 from ..models.device import normalize_mac
 from .snmp import SwitchTable
@@ -26,29 +25,47 @@ class LoginRejected(WebError):
 
 
 class _Client:
-    """JSON over HTTP with the session cookies the switch sets."""
+    """JSON over HTTP with the session cookies the switch sets.
+
+    Written on a plain socket because the tiny web servers in these switches are picky:
+    the Cudy only accepts ``X-CSRF-Token`` spelled exactly like that (urllib changes the
+    case), and headers and body go in one packet, as a browser sends them.
+    """
 
     def __init__(self, host: str):
-        self.base = host if "://" in host else f"http://{host}"
-        # No proxy: the switch is on the LAN.
-        self.opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.host = host
+        self.cookies: dict[str, str] = {}
 
     def request(self, path: str, body=None, headers: dict | None = None):
-        data = None  # GET
+        method = "GET" if body is None else "POST"
+        data = b"" if body in (None, "") else json.dumps(body, separators=(",", ":")).encode()
+        head = {"Host": self.host, "Connection": "keep-alive", "User-Agent": "Mozilla/5.0 homelab-hub",
+                "Accept": "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest",
+                "Origin": f"http://{self.host}", "Referer": f"http://{self.host}/",
+                "Content-Type": "application/json; charset=UTF-8"}
         if body is not None:
-            data = json.dumps(body).encode() if body != "" else b""
-        req = urllib.request.Request(self.base + path, data=data,
-                                     headers={"Content-Type": "application/json; charset=UTF-8", **(headers or {})})
+            head["Content-Length"] = str(len(data))
+        if self.cookies:
+            head["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        head.update(headers or {})
+        raw = f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in head.items()) + "\r\n"
+        where = path.split("?")[0]
         try:
-            with self.opener.open(req, timeout=TIMEOUT) as resp:
+            name, _, port = self.host.partition(":")
+            with socket.create_connection((name, int(port or 80)), timeout=TIMEOUT) as sock:
+                sock.sendall(raw.encode("latin-1") + data)
+                resp = http.client.HTTPResponse(sock, method=method)
+                resp.begin()
                 text = resp.read().decode("utf-8", "replace")
-        except (urllib.error.URLError, OSError) as exc:
-            raise WebError(f"la web no responde ({getattr(exc, 'reason', exc)})") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise WebError(f"la web no responde en {where} ({exc or type(exc).__name__})") from exc
+        for value in resp.headers.get_all("Set-Cookie") or []:
+            key, _, val = value.split(";")[0].partition("=")
+            self.cookies[key.strip()] = val.strip()
         try:
             return json.loads(text)
         except ValueError as exc:
-            raise WebError("respuesta inesperada de la web (¿sesión caducada u otro modelo?)") from exc
+            raise WebError(f"respuesta inesperada de {where} (HTTP {resp.status}; ¿otro modelo?)") from exc
 
 
 # --- Tenda TEG2208D, TEG2210P ----------------------------------------------------------
@@ -116,6 +133,8 @@ def _cudy(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
         while len(rows) < total and page <= MAX_PAGES * 10:
             # asks for [page, rows per page]; answers [total, [mac, vlan, port, type], ...]
             answer = client.request("/mac_get.cgi", [page, _CUDY_PAGE], session)
+            if answer == -1:
+                raise WebError("el switch no reconoce la sesión")
             if not isinstance(answer, list) or not answer or not isinstance(answer[0], int):
                 raise WebError("la tabla MAC no tiene el formato esperado")
             total = answer[0]
@@ -133,6 +152,9 @@ def _cudy(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
         except WebError:
             pass
 
+
+# Chosen for switches that have neither SNMP nor a MAC table (e.g. Netgear GS308EP).
+NO_TABLE = "none"
 
 # driver name -> function(client, user, password) returning (port, MAC) rows
 DRIVERS = {"tenda": _tenda, "cudy": _cudy}

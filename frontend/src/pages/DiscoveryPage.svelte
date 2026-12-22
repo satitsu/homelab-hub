@@ -12,7 +12,7 @@
   let timer;
 
   // Switches without SNMP whose MAC table is read from their web interface.
-  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy" };
+  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy (HS108ES1)", none: "Sin tabla MAC" };
 
   const sourceLabels = {
     technitium: "Technitium (DHCP)",
@@ -35,9 +35,13 @@
     const res = await get("/devices");
     switches = res.data
       .filter((d) => d.role === "switch" || d.role === "router")
-      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
-        _method: d.web_driver || d.snmp_version || "2c", _webuser: d.web_user || "", _webpass: "",
-        _v3user: d.snmp_v3_user || "", _v3auth: "", _v3priv: "" }));
+      .map(editable);
+  }
+
+  function editable(d) {
+    return { ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
+      _method: d.web_driver || d.snmp_version || "2c", _webuser: d.web_user || "", _webpass: "",
+      _v3user: d.snmp_v3_user || "", _v3auth: "", _v3priv: "" };
   }
 
   function asBool(v) {
@@ -93,6 +97,7 @@
     const web = sw._method in WEB_METHODS;
     const body = { management_ip: sw.management_ip || null, role: sw.role, web_driver: web ? sw._method : null };
     if (web) {
+      if (sw._method === "none") return putSwitch(sw, body);
       body.web_user = sw._webuser.trim() || null;
       if (sw._webpass) body.web_password = sw._webpass;
       return putSwitch(sw, body);
@@ -115,9 +120,11 @@
 
   async function putSwitch(sw, body) {
     try {
-      await put(`/devices/${sw.id}`, body);
+      const saved = (await put(`/devices/${sw.id}`, body)).data;
       addToast(`${sw.display_name} guardado`, "success");
-      await loadSwitches();
+      // Refresh only this row: the others may have changes not saved yet.
+      switches = switches.map((s) => (s.id === sw.id ? editable(saved) : s))
+        .filter((s) => s.role === "switch" || s.role === "router");
     } catch (e) {
       addToast(e.message, "error");
     }
@@ -175,7 +182,7 @@
                   {#if s.switches}
                     <ul>
                       {#each Object.entries(s.switches) as [sw, r]}
-                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP${r.login ? ` · ${r.login}` : ""}` : r.error}</li>
+                        <li>{sw}: {r.ok && r.note ? r.note : r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP${r.login ? ` · ${r.login}` : ""}` : r.error}</li>
                       {/each}
                     </ul>
                   {/if}
@@ -291,7 +298,9 @@
                 <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
                 <td><select bind:value={sw._method}><option value="2c">SNMP 2c</option><option value="1">SNMP 1</option><option value="3">SNMP 3</option>{#each Object.entries(WEB_METHODS) as [value, label]}<option {value}>{label}</option>{/each}</select></td>
                 <td>
-                  {#if sw._method in WEB_METHODS}
+                  {#if sw._method === "none"}
+                    <small class="muted">Lo que cuelga de él se deduce por el switch de arriba</small>
+                  {:else if sw._method in WEB_METHODS}
                     <input autocomplete="off" bind:value={sw._webuser} placeholder="usuario (vacío = admin)" />
                     <input type="password" autocomplete="new-password" bind:value={sw._webpass}
                       placeholder={sw.has_web_password ? "contraseña guardada" : "contraseña de la web"} />
