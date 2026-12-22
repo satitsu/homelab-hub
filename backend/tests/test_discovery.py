@@ -388,3 +388,27 @@ def test_cudy_mac_table_is_read_page_by_page(monkeypatch):
             webswitch.poll("cudy", host, "admin", "bad", S1)
     finally:
         server.shutdown()
+
+
+def test_lldp_to_router_wan_mac_hangs_from_lan_router(app, monkeypatch):
+    from app.discovery import engine, local_scan, snmp as snmp_mod
+    from app.models import Device, Setting, db
+    from app.routes.devices import add_address
+    WAN, LAN = "aa:00:00:00:00:60", "aa:00:00:00:00:65"
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    # The switch's LLDP neighbour is the router's chassis (WAN) MAC; its FDB sees the LAN MAC.
+    monkeypatch.setattr(snmp_mod, "poll", lambda host, cred, mac: SwitchTable(
+        mac=mac, sysname="mikrotik", ports={"sfp1": {LAN}, "ether2": {PC}},
+        lldp=[("sfp1", WAN, "port 3", "UCG Fiber")], credential=cred))
+    with app.app_context():
+        Setting.set("snmp_default_community", "public")
+        Setting.set("rdns_enabled", "false")
+        lan = Device(mac_address=LAN, role="router", hostname="ucg")
+        wan = Device(mac_address=WAN, role="router", hostname="ucg")
+        sw = Device(mac_address=S1, role="switch", management_ip="10.0.0.2")
+        db.session.add_all([lan, wan, sw]); db.session.flush()
+        add_address(lan, "10.10.8.1", "arp"); add_address(wan, "79.116.1.1", "unifi")
+        db.session.commit()
+        engine.run_discovery()
+        assert sw.parent_id == lan.id
+        assert wan.role == "host" and wan.parent_id == lan.id
