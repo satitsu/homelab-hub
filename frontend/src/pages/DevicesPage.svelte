@@ -133,7 +133,7 @@
 
   onMount(() => {
     load();
-    refreshTimer = setInterval(load, 60000);
+    refreshTimer = setInterval(() => { if (!document.hidden && selectedId == null) load(); }, 60000);
   });
   onDestroy(() => { clearInterval(refreshTimer); clearTimeout(debounce); });
 </script>
