@@ -133,6 +133,28 @@ def router_macs() -> set[str]:
     return {d.mac_address for d in rows}
 
 
+def hang_from_opaque_switches(readable_macs: set[str]) -> int:
+    """Switches whose MAC table cannot be read (e.g. Netgear GS308EP): what shares their
+    port on the switch or router above must be behind them, so hang it from them, without
+    a port. If two such switches share a port there is no way to tell, and nothing moves.
+    Returns the number of devices moved."""
+    by_port: dict[tuple[int, str], list[Device]] = {}
+    for sw in Device.query.filter_by(role="switch").all():
+        if sw.mac_address not in readable_macs and sw.parent_id and sw.parent_port:
+            by_port.setdefault((sw.parent_id, sw.parent_port), []).append(sw)
+    moved = 0
+    for (parent_id, port), opaque in by_port.items():
+        if len(opaque) != 1 or port == SAME_MACHINE:
+            continue
+        sw = opaque[0]
+        for d in Device.query.filter_by(parent_id=parent_id, parent_port=port).all():
+            if d.id == sw.id or d.parent_locked or d.role == "router":
+                continue
+            d.parent_id, d.parent_port, d.parent_source = sw.id, None, "fdb"
+            moved += 1
+    return moved
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -285,6 +307,9 @@ def _run() -> DiscoveryRun:
                 if device.parent_id is None or device.parent_source in ("snmp", "fdb"):
                     if device.parent_id != root.id:
                         device.parent_id, device.parent_port, device.parent_source = root.id, None, "fdb"
+
+    db.session.flush()
+    hang_from_opaque_switches({t.mac for t in tables})
 
     # Vendor and reverse DNS
     devices = Device.query.all()

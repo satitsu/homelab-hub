@@ -240,3 +240,35 @@ def test_run_moves_router_port_device_off_switch(app, monkeypatch):
         engine.run_discovery()
         assert (nas.parent_id, nas.parent_source) == (router.id, "fdb")
         assert Device.query.filter_by(mac_address=PC).one().parent_id == sw.id
+
+
+def test_devices_behind_switch_without_mac_table(app, monkeypatch):
+    """S2 has no readable table: what shares its port on S1 hangs from it, without a port."""
+    from app.discovery import engine, local_scan, snmp as snmp_mod
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    monkeypatch.setattr(snmp_mod, "poll", lambda host, cred, mac: SwitchTable(
+        mac=mac, ok=host == "10.0.0.2", ports={"ether1": {R}, "ether5": {NAS}, "ether8": {S2, PC, TV}},
+        credential=cred))
+    with app.app_context():
+        Setting.set("snmp_default_community", "public")
+        Setting.set("rdns_enabled", "false")
+        s1 = Device(mac_address=S1, role="switch", management_ip="10.0.0.2")
+        s2 = Device(mac_address=S2, role="switch", management_ip="10.0.0.3")
+        db.session.add_all([Device(mac_address=R, role="router"), s1, s2]); db.session.flush()
+        tv = Device(mac_address=TV, role="host", parent_id=s1.id, parent_port="x", parent_source="manual",
+                    parent_locked=True)
+        db.session.add(tv); db.session.commit()
+        for _ in range(2):  # stable from one run to the next
+            engine.run_discovery()
+            pc = Device.query.filter_by(mac_address=PC).one()
+            assert (pc.parent_id, pc.parent_port, pc.parent_source) == (s2.id, None, "fdb")
+            assert (s2.parent_id, s2.parent_port) == (s1.id, "ether8")
+            assert Device.query.filter_by(mac_address=NAS).one().parent_id == s1.id
+            assert tv.parent_id == s1.id      # placed by hand: not touched
+        # Two unreadable switches on the same port: no way to tell, so nothing moves.
+        db.session.add(Device(mac_address="aa:00:00:00:00:13", role="switch", parent_id=s1.id,
+                              parent_port="ether8", parent_source="snmp"))
+        db.session.commit()
+        engine.run_discovery()
+        assert pc.parent_id == s1.id
