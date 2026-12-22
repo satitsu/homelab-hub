@@ -67,8 +67,8 @@ Las gamas "Plus" / "Easy Smart" a veces no tienen SNMP: mira el apartado siguien
 
 ## Switches sin SNMP
 
-**Tenda TEG2208D y TEG2210P (web):** en la tabla de switches pon el método en
-**Web Tenda** y escribe el usuario y la contraseña de su web. En cada pasada la app
+**Tenda TEG2208D y TEG2210P, Cudy HS108ES1 (web):** en la tabla de switches pon el
+método en **Web Tenda** o **Web Cudy** y escribe el usuario y la contraseña de su web. En cada pasada la app
 entra, lee la tabla MAC y cierra la sesión; no cambia nada en el switch. Si el switch
 rechaza la contraseña no se vuelve a intentar hasta que la guardes de nuevo, para no
 bloquear el acceso. Una actualización de firmware puede romper esta lectura. La

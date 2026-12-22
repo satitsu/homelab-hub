@@ -346,3 +346,45 @@ def test_tenda_rejected_login_is_not_retried(app, fake_tenda, monkeypatch):
         assert client.put(f"/api/devices/{sw.id}", json={"web_password": "abc"}).status_code == 200
         engine.run_discovery()
         assert sw.web_login_error is None and _FakeTenda.calls[-1] == "/goform/loginout"
+
+
+def test_cudy_mac_table_is_read_page_by_page(monkeypatch):
+    from app.discovery import webswitch
+    macs = [f"00:11:22:00:01:{i:02X}" for i in range(12)]
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or "null")
+            calls.append((self.path, body))
+            logged_in = self.headers.get("X-CSRF-Token") == "tok" and self.headers.get("Cookie") == "token=tok"
+            if self.path == "/login.cgi":
+                answer = [0, "tok"] if body == ["admin", "p%40ss"] else [85]
+            elif not logged_in:
+                answer = -1
+            elif self.path == "/mac_get.cgi":
+                page, size = body
+                answer = [len(macs)] + [[m, 1, 9 if i else 3, 1]
+                                        for i, m in enumerate(macs)][(page - 1) * size:page * size]
+            else:
+                answer = 0
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(answer).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = f"127.0.0.1:{server.server_port}"
+    try:
+        table = webswitch.poll("cudy", host, "admin", "p@ss", S1)
+        assert table.ok, table.error
+        assert table.ports["3"] == {macs[0].lower()} and len(table.ports["9"]) == 11
+        assert [b for p, b in calls if p == "/mac_get.cgi"] == [[1, 5], [2, 5], [3, 5]]
+        assert calls[-1] == ("/logout.cgi", None)
+        with pytest.raises(webswitch.LoginRejected):
+            webswitch.poll("cudy", host, "admin", "bad", S1)
+    finally:
+        server.shutdown()

@@ -34,10 +34,12 @@ class _Client:
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def request(self, path: str, body=None):
-        data = None if body is None else json.dumps(body).encode()
+    def request(self, path: str, body=None, headers: dict | None = None):
+        data = None  # GET
+        if body is not None:
+            data = json.dumps(body).encode() if body != "" else b""
         req = urllib.request.Request(self.base + path, data=data,
-                                     headers={"Content-Type": "application/json; charset=UTF-8"})
+                                     headers={"Content-Type": "application/json; charset=UTF-8", **(headers or {})})
         try:
             with self.opener.open(req, timeout=TIMEOUT) as resp:
                 text = resp.read().decode("utf-8", "replace")
@@ -91,8 +93,49 @@ def _tenda(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
             pass
 
 
+# --- Cudy HS108ES1 ---------------------------------------------------------------------
+
+_CUDY_REJECTED = {85: "usuario o contraseña incorrectos", 86: "usuario o contraseña incorrectos"}
+_CUDY_PAGE = 5                 # rows per page that the web page asks for
+
+
+def _cudy(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
+    # Same escaping as JavaScript's encodeURIComponent.
+    answer = client.request("/login.cgi", [urllib.parse.quote(v, safe="!~*'()") for v in (user, password)])
+    code = answer[0] if isinstance(answer, list) and answer else answer
+    code = int(code) if str(code).lstrip("-").isdigit() else code
+    if code == 87:
+        raise WebError("demasiadas sesiones abiertas en el switch")
+    if code != 0 or len(answer) < 2:
+        raise LoginRejected(_CUDY_REJECTED.get(code, f"acceso rechazado (código {code})"))
+    token = str(answer[1])
+    session = {"Cookie": f"token={token}", "X-CSRF-Token": token}
+    try:
+        rows: dict[str, str] = {}
+        total, page = 1, 1
+        while len(rows) < total and page <= MAX_PAGES * 10:
+            # asks for [page, rows per page]; answers [total, [mac, vlan, port, type], ...]
+            answer = client.request("/mac_get.cgi", [page, _CUDY_PAGE], session)
+            if not isinstance(answer, list) or not answer or not isinstance(answer[0], int):
+                raise WebError("la tabla MAC no tiene el formato esperado")
+            total = answer[0]
+            new = {str(e[0]): str(e[2]) for e in answer[1:] if str(e[0]) not in rows}
+            if not new:
+                break
+            rows.update(new)
+            page += 1
+        if len(rows) < total * 0.8:  # some change while reading is normal, this is not
+            raise WebError(f"tabla MAC incompleta ({len(rows)} de {total})")
+        return [(port, mac) for mac, port in rows.items()]
+    finally:
+        try:
+            client.request("/logout.cgi", "", session)
+        except WebError:
+            pass
+
+
 # driver name -> function(client, user, password) returning (port, MAC) rows
-DRIVERS = {"tenda": _tenda}
+DRIVERS = {"tenda": _tenda, "cudy": _cudy}
 
 
 def poll(driver: str, host: str, user: str, password: str, switch_mac: str) -> SwitchTable:

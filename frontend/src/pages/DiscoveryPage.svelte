@@ -12,7 +12,7 @@
   let timer;
 
   // Switches without SNMP whose MAC table is read from their web interface.
-  const WEB_METHODS = { tenda: "Web Tenda" };
+  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy" };
 
   const sourceLabels = {
     technitium: "Technitium (DHCP)",
