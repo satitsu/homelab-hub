@@ -15,7 +15,7 @@
   let loadedId = null;
 
   const SOURCE_LABELS = {
-    manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", lldp: "LLDP",
+    manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", lldp: "LLDP", fdb: "deducido (no lo ve ningún switch por debajo)",
     arp: "ARP", ndp: "NDP", dns: "DNS", mdns: "mDNS",
   };
 

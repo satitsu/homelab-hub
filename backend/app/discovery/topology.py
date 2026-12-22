@@ -84,3 +84,17 @@ def infer(tables: list[SwitchTable], router_macs: set[str]) -> dict[str, tuple[s
     for mac, (sw, port, _, _) in candidates.items():
         result[mac] = (sw, port)
     return result
+
+
+def above_switches(tables: list[SwitchTable], router_macs: set[str],
+                   placed: dict[str, tuple[str, str]]) -> set[str]:
+    """MACs that the switches only learn on their uplink port: they are not behind any
+    polled switch, so they hang from the router (or something unmanaged next to it)."""
+    by_mac = {t.mac: t for t in tables if t.ok}
+    seen: set[str] = set()
+    for sw, t in by_mac.items():
+        up = uplink_port(t, router_macs)
+        if up is None or not (t.ports.get(up, set()) & router_macs):
+            continue  # unsure which port is the uplink: no conclusion from this switch
+        seen |= t.ports[up]
+    return seen - set(placed) - set(by_mac) - router_macs

@@ -1,4 +1,5 @@
 """Run every discovery source and merge the results into the devices table."""
+import ipaddress
 import json
 import logging
 import subprocess
@@ -14,7 +15,7 @@ from .observation import Observation, SourceResult
 log = logging.getLogger("homelab_hub.discovery")
 
 # For the uplink, the most specific source wins: a switch port beats "behind the gateway".
-PARENT_PRIORITY = ["manual", "lldp", "snmp", "unifi"]
+PARENT_PRIORITY = ["manual", "lldp", "snmp", "unifi", "fdb"]
 
 _run_lock = threading.Lock()
 
@@ -85,27 +86,51 @@ def _own_credential(sw: Device) -> "snmp.Credential | None":
     return None
 
 
+SAME_MACHINE = "misma máquina"
+
+
+def _lan_score(device: Device) -> tuple[int, int]:
+    """Prefer the router entry that carries the LAN gateway address (private IPv4), not the
+    WAN one, then the one with more devices hanging from it."""
+    private = any(ipaddress.ip_address(ip).is_private for ip in device.ipv4())
+    return (0 if private else 1, -len(device.children))
+
+
 def merge_duplicate_routers() -> int:
-    """A gateway can show up with two MACs (e.g. the UCG's LAN and switch MACs): one marked
-    as router from the default route, the other by UniFi. Keep one router; the others hang
-    from it as "same device", and their children move to it."""
+    """A gateway can show up with two MACs (e.g. the UCG's LAN and WAN/switch MACs): one
+    marked as router from the default route, the other by UniFi. Keep one router, the one
+    with the LAN address; the others hang from it as "same device", and their children
+    move to it. Also fixes an earlier fold that kept the WAN entry."""
     routers = Device.query.filter_by(role="router").all()
-    if len(routers) < 2:
+    folded = Device.query.filter_by(parent_port=SAME_MACHINE).all()
+    group = routers + [d for d in folded if d not in routers]
+    if len(group) < 2:
         return 0
-    routers.sort(key=lambda r: (-len(r.children), r.id))
-    keep, merged = routers[0], 0
+    group.sort(key=lambda r: (*_lan_score(r), r.id))
+    keep, merged = group[0], 0
     keep_ips = set(keep.ipv4())
-    for other in routers[1:]:
+    for other in group[1:]:
         same_name = other.display_name.strip().lower() == keep.display_name.strip().lower()
-        if not (same_name or keep_ips & set(other.ipv4())):
+        if not (same_name or keep_ips & set(other.ipv4()) or other.parent_port == SAME_MACHINE
+                or keep.parent_port == SAME_MACHINE):
             continue  # genuinely another router
         for child in list(other.children):
-            if not child.parent_locked:
+            if not child.parent_locked and child is not keep:
                 child.parent_id = keep.id
         other.role = "host"
-        other.parent_id, other.parent_port, other.parent_source = keep.id, "misma máquina", "unifi"
+        other.parent_id, other.parent_port, other.parent_source = keep.id, SAME_MACHINE, "unifi"
         merged += 1
+    if keep.role != "router" or keep.parent_port == SAME_MACHINE:
+        keep.role = "router"
+        keep.parent_id = keep.parent_port = keep.parent_source = None
     return merged
+
+
+def router_macs() -> set[str]:
+    """Every MAC of the router, including the extra ones folded into it: switches learn
+    the router under its LAN MAC, which may be one of those."""
+    rows = Device.query.filter((Device.role == "router") | (Device.parent_port == SAME_MACHINE)).all()
+    return {d.mac_address for d in rows}
 
 
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
@@ -133,7 +158,7 @@ def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int
             device.set_field("device_type", obs.device_type, obs.source)
         if obs.vendor and not device.vendor:
             device.vendor = obs.vendor
-        if obs.role and device.role == "host" and device.parent_port != "misma máquina":
+        if obs.role and device.role == "host" and device.parent_port != SAME_MACHINE:
             device.role = obs.role
         if obs.online:
             device.last_seen = now
@@ -230,13 +255,15 @@ def _run() -> DiscoveryRun:
     sources["snmp"] = {"ok": all(s["ok"] for s in snmp_status.values()), "skipped": not snmp_status,
                        "switches": snmp_status}
     if tables:
-        router_macs = {d.mac_address for d in Device.query.filter_by(role="router")}
+        routers = router_macs()
+        root = Device.query.filter_by(role="router").order_by(Device.id).first()
         by_mac = {d.mac_address: d for d in Device.query.all()}
         lldp_children = set()
         for t in tables:
             for _, chassis, _, _ in t.lldp:
                 lldp_children.add(chassis)
-        for mac, (parent_mac, port) in topology.infer(tables, router_macs).items():
+        placed = topology.infer(tables, routers)
+        for mac, (parent_mac, port) in placed.items():
             device = by_mac.get(mac)
             if device is None:
                 device = Device(mac_address=mac, role="host", first_seen=now)
@@ -246,6 +273,18 @@ def _run() -> DiscoveryRun:
                 new += 1
             source = "lldp" if mac in lldp_children and device.role in ("switch", "router", "ap") else "snmp"
             _set_parent(device, by_mac.get(parent_mac), port, source)
+        # MACs that every switch sees only on its uplink are above all of them: plugged into
+        # the router (or an unmanaged switch on it). Hang them from the router, as a weak
+        # guess that UniFi or a manual placement can still improve, and drop the switch
+        # placement an earlier run may have left on them.
+        if root is not None:
+            for mac in topology.above_switches(tables, routers, placed):
+                device = by_mac.get(mac)
+                if device is None or device.parent_locked or device.role != "host" or device.id == root.id:
+                    continue
+                if device.parent_id is None or device.parent_source in ("snmp", "fdb"):
+                    if device.parent_id != root.id:
+                        device.parent_id, device.parent_port, device.parent_source = root.id, None, "fdb"
 
     # Vendor and reverse DNS
     devices = Device.query.all()
