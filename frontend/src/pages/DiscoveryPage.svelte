@@ -4,7 +4,7 @@
   import { addToast } from "../lib/stores.js";
 
   let settings = null;
-  let secrets = { technitium_token: "", unifi_api_key: "" };
+  let secrets = { technitium_token: "", unifi_api_key: "", snmp_v3_defaults: "" };
   let status = null;
   let switches = [];
   let newSwitchQuery = "";
@@ -32,7 +32,8 @@
     const res = await get("/devices");
     switches = res.data
       .filter((d) => d.role === "switch" || d.role === "router")
-      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "" }));
+      .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
+        _v3user: d.snmp_v3_user || "", _v3auth: "", _v3priv: "" }));
   }
 
   function asBool(v) {
@@ -60,7 +61,7 @@
       // Secrets are only sent when typed, so saving does not wipe them.
       for (const [k, v] of Object.entries(secrets)) if (v) body[k] = v;
       settings = (await put("/discovery/settings", body)).data;
-      secrets = { technitium_token: "", unifi_api_key: "" };
+      secrets = { technitium_token: "", unifi_api_key: "", snmp_v3_defaults: "" };
       addToast("Ajustes guardados", "success");
     } catch (e) {
       addToast(e.message, "error");
@@ -87,6 +88,17 @@
   async function saveSwitch(sw) {
     const body = { management_ip: sw.management_ip || null, snmp_version: sw.snmp_version || "2c", role: sw.role };
     body.snmp_community = sw._community.trim() || null;
+    if (sw.snmp_version === "3") {
+      body.snmp_v3_user = sw._v3user.trim() || null;
+      // Passwords are only sent when typed, so saving does not wipe them.
+      if (sw._v3auth) body.snmp_v3_auth_pass = sw._v3auth;
+      if (sw._v3priv) body.snmp_v3_priv_pass = sw._v3priv;
+      // A new user or password: detect the protocols again.
+      if (sw._v3auth || sw._v3priv || body.snmp_v3_user !== (sw.snmp_v3_user || null)) {
+        body.snmp_v3_auth_proto = null;
+        body.snmp_v3_priv_proto = null;
+      }
+    }
     try {
       await put(`/devices/${sw.id}`, body);
       addToast(`${sw.display_name} guardado`, "success");
@@ -148,7 +160,7 @@
                   {#if s.switches}
                     <ul>
                       {#each Object.entries(s.switches) as [sw, r]}
-                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP${r.community ? ` · comunidad ${r.community}` : ""}` : r.error}</li>
+                        <li>{sw}: {r.ok ? `${r.ports} puertos, ${r.lldp} vecinos LLDP${r.login ? ` · ${r.login}` : ""}` : r.error}</li>
                       {/each}
                     </ul>
                   {/if}
@@ -237,6 +249,15 @@
         <label>Comunidades por defecto, separadas por comas (se prueban en orden en los switches sin una propia)
           <input autocomplete="off" bind:value={settings.snmp_default_community} placeholder="p. ej. public,casa" />
         </label>
+        <label>Usuarios SNMPv3 por defecto, uno por línea: <code>usuario:contraseña</code> o
+          <code>usuario:contraseña:clave de cifrado</code>. Se prueban después de las comunidades.
+          Los protocolos (SHA/MD5, AES/DES) se detectan solos.
+          <textarea rows="3" autocomplete="off" spellcheck="false" bind:value={secrets.snmp_v3_defaults}
+            placeholder={settings.snmp_v3_defaults_set ? "Guardados. Escribe aquí para sustituirlos todos" : "admin:contraseña1:clave1\nmonitor:contraseña2"}></textarea>
+        </label>
+        {#if settings.snmp_v3_defaults_set}
+          <button type="button" class="secondary small" on:click={() => clearSecret("snmp_v3_defaults")}>Borrar usuarios SNMPv3</button>
+        {/if}
       </article>
 
       <button type="submit" aria-busy={saving} disabled={saving}>Guardar ajustes</button>
@@ -246,15 +267,26 @@
       <header><strong>Switches y router</strong> <small>los que tengan SNMP darán la topología</small></header>
       {#if switches.length}
         <table>
-          <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Comunidad SNMP</th><th>Versión</th><th></th></tr></thead>
+          <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Versión</th><th>Acceso SNMP</th><th></th></tr></thead>
           <tbody>
             {#each switches as sw (sw.id)}
               <tr>
                 <td>{sw.display_name}<br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
                 <td><select bind:value={sw.role}><option value="router">router</option><option value="switch">switch</option><option value="host">no es switch</option></select></td>
                 <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
-                <td><input autocomplete="off" bind:value={sw._community} placeholder="por defecto" /></td>
-                <td><select bind:value={sw.snmp_version}><option value="2c">2c</option><option value="1">1</option></select></td>
+                <td><select bind:value={sw.snmp_version}><option value="2c">2c</option><option value="1">1</option><option value="3">3</option></select></td>
+                <td>
+                  {#if sw.snmp_version === "3"}
+                    <input autocomplete="off" bind:value={sw._v3user} placeholder="usuario (vacío = por defecto)" />
+                    <input type="password" autocomplete="new-password" bind:value={sw._v3auth}
+                      placeholder={sw.has_snmp_v3_auth_pass ? "contraseña guardada" : "contraseña (mín. 8)"} />
+                    <input type="password" autocomplete="new-password" bind:value={sw._v3priv}
+                      placeholder={sw.has_snmp_v3_priv_pass ? "clave de cifrado guardada" : "clave de cifrado (opcional)"} />
+                    {#if sw.snmp_v3_auth_proto}<small class="muted">{sw.snmp_v3_auth_proto}{sw.snmp_v3_priv_proto ? `/${sw.snmp_v3_priv_proto}` : ""}</small>{/if}
+                  {:else}
+                    <input autocomplete="off" bind:value={sw._community} placeholder="comunidad (vacío = por defecto)" />
+                  {/if}
+                </td>
                 <td><button class="small" on:click={() => saveSwitch(sw)}>Guardar</button></td>
               </tr>
             {/each}

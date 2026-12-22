@@ -70,7 +70,13 @@ class Device(BaseMixin, db.Model):
     # SNMP settings for switches/routers that can be polled for MAC tables and LLDP.
     management_ip = db.Column(db.Text)
     snmp_community = db.Column(db.Text)
-    snmp_version = db.Column(db.Text)      # "2c" (default) or "3"
+    snmp_version = db.Column(db.Text)      # "2c" (default), "1" or "3"
+    # SNMPv3 login for this switch (empty user = try the default users). Passwords are write-only.
+    snmp_v3_user = db.Column(db.Text)
+    snmp_v3_auth_pass = db.Column(db.Text)
+    snmp_v3_priv_pass = db.Column(db.Text)
+    snmp_v3_auth_proto = db.Column(db.Text)  # MD5 / SHA / SHA-256...; empty = detect
+    snmp_v3_priv_proto = db.Column(db.Text)  # DES / AES...; empty = detect
 
     # Optional link to the existing hand-made inventory.
     hardware_id = db.Column(db.Integer, db.ForeignKey("hardware.id", ondelete="SET NULL"))
@@ -118,6 +124,8 @@ class Device(BaseMixin, db.Model):
     def to_dict(self, with_addresses: bool = True) -> dict:
         result = super().to_dict()
         result["has_snmp_community"] = bool(self.snmp_community)
+        for secret in ("snmp_v3_auth_pass", "snmp_v3_priv_pass"):
+            result[f"has_{secret}"] = bool(result.pop(secret, None))
         result["display_name"] = self.display_name
         if with_addresses:
             result["ipv4"] = self.ipv4()
