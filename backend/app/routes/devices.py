@@ -17,6 +17,7 @@ import re
 
 from sqlalchemy import func, or_
 
+from ..discovery.webswitch import DRIVERS
 from ..models import db, Device, DeviceAddress
 from ..models.device import ROLES, normalize_mac
 
@@ -25,6 +26,7 @@ bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 # Fields the user may edit directly. Fields with a *_source column are stored as "manual".
 _PLAIN_FIELDS = {"alias", "icon", "role", "notes", "management_ip", "snmp_community", "snmp_version",
                  "snmp_v3_user", "snmp_v3_auth_pass", "snmp_v3_priv_pass", "snmp_v3_auth_proto", "snmp_v3_priv_proto",
+                 "web_driver", "web_user", "web_password",
                  "hardware_id", "vm_id", "parent_port"}
 _SOURCED_FIELDS = {"hostname", "device_type"}
 
@@ -61,13 +63,17 @@ def _apply_user_edit(device: Device, data: dict) -> None:
         value = data[key]
         if key == "role" and value not in ROLES:
             raise ValueError(f"role must be one of {', '.join(ROLES)}")
-        if key in ("snmp_community", "snmp_v3_user", "snmp_v3_auth_proto", "snmp_v3_priv_proto") and value == "":
+        if key in ("snmp_community", "snmp_v3_user", "snmp_v3_auth_proto", "snmp_v3_priv_proto", "web_driver", "web_user") and value == "":
             value = None
-        if key in ("snmp_v3_auth_pass", "snmp_v3_priv_pass"):
+        if key == "web_driver" and value and value not in DRIVERS:
+            raise ValueError(f"web_driver must be one of {', '.join(DRIVERS)}")
+        if key in ("snmp_v3_auth_pass", "snmp_v3_priv_pass", "web_password"):
             if value is None:
                 continue  # not sent = keep the stored password
             value = value or None  # "" clears it
         setattr(device, key, value)
+    if {"web_driver", "web_user", "web_password"} & data.keys():
+        device.web_login_error = None  # saved again: allow another login attempt
     for key in _SOURCED_FIELDS & data.keys():
         setattr(device, key, data[key] or None)
         setattr(device, f"{key}_source", "manual" if data[key] else None)

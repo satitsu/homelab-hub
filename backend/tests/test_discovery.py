@@ -272,3 +272,77 @@ def test_devices_behind_switch_without_mac_table(app, monkeypatch):
         db.session.commit()
         engine.run_discovery()
         assert pc.parent_id == s1.id
+
+
+class _FakeTenda(BaseHTTPRequestHandler):
+    """The requests a TEG2208D answers, two MACs per page."""
+    calls: list = []
+    macs = [("1", R), ("1", NAS), ("3", PC), ("4", TV)]
+
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        if self.path == "/goform/userLogin" and body["errCode"] == "0":
+            self.send_header("Set-Cookie", "session=abc; path=/")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):  # noqa: N802
+        self.calls.append(self.path)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._send({"errCode": "0" if body == {"username": "admin", "password": "YVJi"} else "101"})
+
+    def do_GET(self):  # noqa: N802
+        self.calls.append(self.path)
+        if "session=abc" not in (self.headers.get("Cookie") or ""):
+            return self._send({"errCode": "timeout"})
+        if self.path == "/goform/loginout":
+            return self._send({"errCode": "0"})
+        start = int(self.path.split("index=")[1]) * 2
+        self._send({"list": [{"mac": m.upper().replace(":", "-"), "vlan": "1", "port": p, "type": "dynamic"}
+                             for p, m in self.macs[start:start + 2]]})
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture()
+def fake_tenda():
+    _FakeTenda.calls = []
+    server = HTTPServer(("127.0.0.1", 0), _FakeTenda)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_tenda_mac_table_is_read_from_its_web(app, fake_tenda, monkeypatch):
+    from app.discovery import engine, local_scan
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    with app.app_context():
+        Setting.set("rdns_enabled", "false")
+        sw = Device(mac_address=S1, role="switch", management_ip=fake_tenda, web_driver="tenda", web_password="abc")
+        db.session.add_all([Device(mac_address=R, role="router"), sw]); db.session.commit()
+        run = engine.run_discovery()
+        assert list(json.loads(run.log)["snmp"]["switches"].values())[0]["ok"], run.log
+        pc = Device.query.filter_by(mac_address=PC).one()
+        assert (pc.parent_id, pc.parent_port, pc.parent_source) == (sw.id, "3", "web")
+        assert _FakeTenda.calls[0] == "/goform/userLogin" and _FakeTenda.calls[-1] == "/goform/loginout"
+        assert sw.to_dict()["has_web_password"] and "web_password" not in sw.to_dict()
+
+
+def test_tenda_rejected_login_is_not_retried(app, fake_tenda, monkeypatch):
+    from app.discovery import engine, local_scan
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    with app.app_context():
+        Setting.set("rdns_enabled", "false")
+        sw = Device(mac_address=S1, role="switch", management_ip=fake_tenda, web_driver="tenda", web_password="bad")
+        db.session.add(sw); db.session.commit()
+        engine.run_discovery(); engine.run_discovery()
+        assert _FakeTenda.calls == ["/goform/userLogin"]
+        assert "incorrectos" in sw.web_login_error
+        client = app.test_client()
+        assert client.put(f"/api/devices/{sw.id}", json={"web_password": "abc"}).status_code == 200
+        engine.run_discovery()
+        assert sw.web_login_error is None and _FakeTenda.calls[-1] == "/goform/loginout"
