@@ -9,18 +9,20 @@ from datetime import datetime, timedelta, timezone
 
 from ..models import db, Device, DiscoveryRun, Setting
 from ..routes.devices import add_address
-from . import enrich, local_scan, snmp, technitium, topology, unifi
+from . import enrich, local_scan, snmp, technitium, topology, unifi, webswitch
 from .observation import Observation, SourceResult
 
 log = logging.getLogger("homelab_hub.discovery")
 
 # For the uplink, the most specific source wins: a switch port beats "behind the gateway".
+# "web" (MAC table read from the switch's web page) is worth the same as "snmp".
 PARENT_PRIORITY = ["manual", "lldp", "snmp", "unifi", "fdb"]
 
 _run_lock = threading.Lock()
 
 
 def _parent_rank(source: str | None) -> int:
+    source = "snmp" if source == "web" else source
     return PARENT_PRIORITY.index(source) if source in PARENT_PRIORITY else len(PARENT_PRIORITY)
 
 
@@ -133,6 +135,53 @@ def router_macs() -> set[str]:
     return {d.mac_address for d in rows}
 
 
+def _poll_web(sw: Device, host: str | None) -> "tuple[snmp.SwitchTable | None, dict]":
+    """Read a switch's MAC table from its web page. Returns (table or None, status)."""
+    def failed(error):
+        return None, {"ok": False, "error": error}
+
+    if not host:
+        return failed("falta la IP de gestión")
+    if not sw.web_password:
+        return failed("falta la contraseña de la web")
+    if sw.web_login_error:
+        return failed(f"{sw.web_login_error}. No se reintenta hasta que vuelvas a guardar el acceso")
+    try:
+        table = webswitch.poll(sw.web_driver, host, sw.web_user or "admin", sw.web_password, sw.mac_address)
+    except webswitch.LoginRejected as exc:
+        sw.web_login_error = str(exc)
+        db.session.commit()
+        return failed(str(exc))
+    except Exception as exc:  # an odd answer from one switch must not stop the run
+        log.warning("web poll of %s failed: %s", host, exc)
+        return failed(str(exc)[:300])
+    if not table.ok:
+        return failed(table.error)
+    return table, {"ok": True, "error": None, "ports": len(table.ports), "lldp": 0, "login": "web"}
+
+
+def hang_from_opaque_switches(readable_macs: set[str]) -> int:
+    """Switches whose MAC table cannot be read (e.g. Netgear GS308EP): what shares their
+    port on the switch or router above must be behind them, so hang it from them, without
+    a port. If two such switches share a port there is no way to tell, and nothing moves.
+    Returns the number of devices moved."""
+    by_port: dict[tuple[int, str], list[Device]] = {}
+    for sw in Device.query.filter_by(role="switch").all():
+        if sw.mac_address not in readable_macs and sw.parent_id and sw.parent_port:
+            by_port.setdefault((sw.parent_id, sw.parent_port), []).append(sw)
+    moved = 0
+    for (parent_id, port), opaque in by_port.items():
+        if len(opaque) != 1 or port == SAME_MACHINE:
+            continue
+        sw = opaque[0]
+        for d in Device.query.filter_by(parent_id=parent_id, parent_port=port).all():
+            if d.id == sw.id or d.parent_locked or d.role == "router":
+                continue
+            d.parent_id, d.parent_port, d.parent_source = sw.id, None, "fdb"
+            moved += 1
+    return moved
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -225,11 +274,17 @@ def _run() -> DiscoveryRun:
     # ("mine,public"), then the default SNMPv3 users.
     defaults = [snmp.Credential(community=c.strip()) for c in Setting.get("snmp_default_community").split(",")
                 if c.strip()] + snmp.parse_v3_list(Setting.get("snmp_v3_defaults"))
-    tables, snmp_status = [], {}
+    tables, snmp_status, web_macs = [], {}, set()
     for sw in switches:
+        host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
+        if sw.web_driver:
+            table, snmp_status[sw.display_name] = _poll_web(sw, host)
+            if table:
+                tables.append(table)
+                web_macs.add(sw.mac_address)
+            continue
         own = _own_credential(sw)
         candidates = [own] if own else defaults
-        host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
         if not candidates or not host or sw.role == "ap" and not own:
             continue
         table, used = None, None
@@ -271,7 +326,8 @@ def _run() -> DiscoveryRun:
                 db.session.flush()
                 by_mac[mac] = device
                 new += 1
-            source = "lldp" if mac in lldp_children and device.role in ("switch", "router", "ap") else "snmp"
+            source = "lldp" if mac in lldp_children and device.role in ("switch", "router", "ap") else (
+                "web" if parent_mac in web_macs else "snmp")
             _set_parent(device, by_mac.get(parent_mac), port, source)
         # MACs that every switch sees only on its uplink are above all of them: plugged into
         # the router (or an unmanaged switch on it). Hang them from the router, as a weak
@@ -282,9 +338,12 @@ def _run() -> DiscoveryRun:
                 device = by_mac.get(mac)
                 if device is None or device.parent_locked or device.role != "host" or device.id == root.id:
                     continue
-                if device.parent_id is None or device.parent_source in ("snmp", "fdb"):
+                if device.parent_id is None or device.parent_source in ("snmp", "web", "fdb"):
                     if device.parent_id != root.id:
                         device.parent_id, device.parent_port, device.parent_source = root.id, None, "fdb"
+
+    db.session.flush()
+    hang_from_opaque_switches({t.mac for t in tables})
 
     # Vendor and reverse DNS
     devices = Device.query.all()

@@ -78,6 +78,12 @@ class Device(BaseMixin, db.Model):
     snmp_v3_auth_proto = db.Column(db.Text)  # MD5 / SHA / SHA-256...; empty = detect
     snmp_v3_priv_proto = db.Column(db.Text)  # DES / AES...; empty = detect
 
+    # Switches without SNMP: read the MAC table from their web interface instead.
+    web_driver = db.Column(db.Text)        # a name in discovery.webswitch.DRIVERS; empty = use SNMP
+    web_user = db.Column(db.Text)
+    web_password = db.Column(db.Text)      # write-only
+    web_login_error = db.Column(db.Text)   # login refused: not tried again until it is saved again
+
     # Optional link to the existing hand-made inventory.
     hardware_id = db.Column(db.Integer, db.ForeignKey("hardware.id", ondelete="SET NULL"))
     vm_id = db.Column(db.Integer, db.ForeignKey("vms.id", ondelete="SET NULL"))
@@ -124,7 +130,7 @@ class Device(BaseMixin, db.Model):
     def to_dict(self, with_addresses: bool = True) -> dict:
         result = super().to_dict()
         result["has_snmp_community"] = bool(self.snmp_community)
-        for secret in ("snmp_v3_auth_pass", "snmp_v3_priv_pass"):
+        for secret in ("snmp_v3_auth_pass", "snmp_v3_priv_pass", "web_password"):
             result[f"has_{secret}"] = bool(result.pop(secret, None))
         result["display_name"] = self.display_name
         if with_addresses:

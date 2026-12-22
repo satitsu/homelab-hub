@@ -11,11 +11,14 @@
   let saving = false;
   let timer;
 
+  // Switches without SNMP whose MAC table is read from their web interface.
+  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy" };
+
   const sourceLabels = {
     technitium: "Technitium (DHCP)",
     unifi: "UniFi",
     arp: "Escaneo ARP / NDP",
-    snmp: "SNMP en switches",
+    snmp: "Switches (SNMP o web)",
     dns: "DNS inverso",
   };
 
@@ -33,6 +36,7 @@
     switches = res.data
       .filter((d) => d.role === "switch" || d.role === "router")
       .map((d) => ({ ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
+        _method: d.web_driver || d.snmp_version || "2c", _webuser: d.web_user || "", _webpass: "",
         _v3user: d.snmp_v3_user || "", _v3auth: "", _v3priv: "" }));
   }
 
@@ -86,9 +90,16 @@
   }
 
   async function saveSwitch(sw) {
-    const body = { management_ip: sw.management_ip || null, snmp_version: sw.snmp_version || "2c", role: sw.role };
+    const web = sw._method in WEB_METHODS;
+    const body = { management_ip: sw.management_ip || null, role: sw.role, web_driver: web ? sw._method : null };
+    if (web) {
+      body.web_user = sw._webuser.trim() || null;
+      if (sw._webpass) body.web_password = sw._webpass;
+      return putSwitch(sw, body);
+    }
+    body.snmp_version = sw._method;
     body.snmp_community = sw._community.trim() || null;
-    if (sw.snmp_version === "3") {
+    if (sw._method === "3") {
       body.snmp_v3_user = sw._v3user.trim() || null;
       // Passwords are only sent when typed, so saving does not wipe them.
       if (sw._v3auth) body.snmp_v3_auth_pass = sw._v3auth;
@@ -99,6 +110,10 @@
         body.snmp_v3_priv_proto = null;
       }
     }
+    return putSwitch(sw, body);
+  }
+
+  async function putSwitch(sw, body) {
     try {
       await put(`/devices/${sw.id}`, body);
       addToast(`${sw.display_name} guardado`, "success");
@@ -264,19 +279,24 @@
     </form>
 
     <article>
-      <header><strong>Switches y router</strong> <small>los que tengan SNMP darán la topología</small></header>
+      <header><strong>Switches y router</strong> <small>los que tengan SNMP o acceso web darán la topología</small></header>
       {#if switches.length}
         <table>
-          <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Versión</th><th>Acceso SNMP</th><th></th></tr></thead>
+          <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Método</th><th>Acceso</th><th></th></tr></thead>
           <tbody>
             {#each switches as sw (sw.id)}
               <tr>
                 <td>{sw.display_name}<br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
                 <td><select bind:value={sw.role}><option value="router">router</option><option value="switch">switch</option><option value="host">no es switch</option></select></td>
                 <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
-                <td><select bind:value={sw.snmp_version}><option value="2c">2c</option><option value="1">1</option><option value="3">3</option></select></td>
+                <td><select bind:value={sw._method}><option value="2c">SNMP 2c</option><option value="1">SNMP 1</option><option value="3">SNMP 3</option>{#each Object.entries(WEB_METHODS) as [value, label]}<option {value}>{label}</option>{/each}</select></td>
                 <td>
-                  {#if sw.snmp_version === "3"}
+                  {#if sw._method in WEB_METHODS}
+                    <input autocomplete="off" bind:value={sw._webuser} placeholder="usuario (vacío = admin)" />
+                    <input type="password" autocomplete="new-password" bind:value={sw._webpass}
+                      placeholder={sw.has_web_password ? "contraseña guardada" : "contraseña de la web"} />
+                    {#if sw.web_login_error}<small class="err">{sw.web_login_error}</small>{/if}
+                  {:else if sw._method === "3"}
                     <input autocomplete="off" bind:value={sw._v3user} placeholder="usuario (vacío = por defecto)" />
                     <input type="password" autocomplete="new-password" bind:value={sw._v3auth}
                       placeholder={sw.has_snmp_v3_auth_pass ? "contraseña guardada" : "contraseña (mín. 8)"} />

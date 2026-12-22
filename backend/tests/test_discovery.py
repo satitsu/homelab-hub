@@ -240,3 +240,151 @@ def test_run_moves_router_port_device_off_switch(app, monkeypatch):
         engine.run_discovery()
         assert (nas.parent_id, nas.parent_source) == (router.id, "fdb")
         assert Device.query.filter_by(mac_address=PC).one().parent_id == sw.id
+
+
+def test_devices_behind_switch_without_mac_table(app, monkeypatch):
+    """S2 has no readable table: what shares its port on S1 hangs from it, without a port."""
+    from app.discovery import engine, local_scan, snmp as snmp_mod
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    monkeypatch.setattr(snmp_mod, "poll", lambda host, cred, mac: SwitchTable(
+        mac=mac, ok=host == "10.0.0.2", ports={"ether1": {R}, "ether5": {NAS}, "ether8": {S2, PC, TV}},
+        credential=cred))
+    with app.app_context():
+        Setting.set("snmp_default_community", "public")
+        Setting.set("rdns_enabled", "false")
+        s1 = Device(mac_address=S1, role="switch", management_ip="10.0.0.2")
+        s2 = Device(mac_address=S2, role="switch", management_ip="10.0.0.3")
+        db.session.add_all([Device(mac_address=R, role="router"), s1, s2]); db.session.flush()
+        tv = Device(mac_address=TV, role="host", parent_id=s1.id, parent_port="x", parent_source="manual",
+                    parent_locked=True)
+        db.session.add(tv); db.session.commit()
+        for _ in range(2):  # stable from one run to the next
+            engine.run_discovery()
+            pc = Device.query.filter_by(mac_address=PC).one()
+            assert (pc.parent_id, pc.parent_port, pc.parent_source) == (s2.id, None, "fdb")
+            assert (s2.parent_id, s2.parent_port) == (s1.id, "ether8")
+            assert Device.query.filter_by(mac_address=NAS).one().parent_id == s1.id
+            assert tv.parent_id == s1.id      # placed by hand: not touched
+        # Two unreadable switches on the same port: no way to tell, so nothing moves.
+        db.session.add(Device(mac_address="aa:00:00:00:00:13", role="switch", parent_id=s1.id,
+                              parent_port="ether8", parent_source="snmp"))
+        db.session.commit()
+        engine.run_discovery()
+        assert pc.parent_id == s1.id
+
+
+class _FakeTenda(BaseHTTPRequestHandler):
+    """The requests a TEG2208D answers, two MACs per page."""
+    calls: list = []
+    macs = [("1", R), ("1", NAS), ("3", PC), ("4", TV)]
+
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        if self.path == "/goform/userLogin" and body["errCode"] == "0":
+            self.send_header("Set-Cookie", "session=abc; path=/")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):  # noqa: N802
+        self.calls.append(self.path)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._send({"errCode": "0" if body == {"username": "admin", "password": "YVJi"} else "101"})
+
+    def do_GET(self):  # noqa: N802
+        self.calls.append(self.path)
+        if "session=abc" not in (self.headers.get("Cookie") or ""):
+            return self._send({"errCode": "timeout"})
+        if self.path == "/goform/loginout":
+            return self._send({"errCode": "0"})
+        start = int(self.path.split("index=")[1]) * 2
+        self._send({"list": [{"mac": m.upper().replace(":", "-"), "vlan": "1", "port": p, "type": "dynamic"}
+                             for p, m in self.macs[start:start + 2]]})
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture()
+def fake_tenda():
+    _FakeTenda.calls = []
+    server = HTTPServer(("127.0.0.1", 0), _FakeTenda)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_tenda_mac_table_is_read_from_its_web(app, fake_tenda, monkeypatch):
+    from app.discovery import engine, local_scan
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    with app.app_context():
+        Setting.set("rdns_enabled", "false")
+        sw = Device(mac_address=S1, role="switch", management_ip=fake_tenda, web_driver="tenda", web_password="abc")
+        db.session.add_all([Device(mac_address=R, role="router"), sw]); db.session.commit()
+        run = engine.run_discovery()
+        assert list(json.loads(run.log)["snmp"]["switches"].values())[0]["ok"], run.log
+        pc = Device.query.filter_by(mac_address=PC).one()
+        assert (pc.parent_id, pc.parent_port, pc.parent_source) == (sw.id, "3", "web")
+        assert _FakeTenda.calls[0] == "/goform/userLogin" and _FakeTenda.calls[-1] == "/goform/loginout"
+        assert sw.to_dict()["has_web_password"] and "web_password" not in sw.to_dict()
+
+
+def test_tenda_rejected_login_is_not_retried(app, fake_tenda, monkeypatch):
+    from app.discovery import engine, local_scan
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    with app.app_context():
+        Setting.set("rdns_enabled", "false")
+        sw = Device(mac_address=S1, role="switch", management_ip=fake_tenda, web_driver="tenda", web_password="bad")
+        db.session.add(sw); db.session.commit()
+        engine.run_discovery(); engine.run_discovery()
+        assert _FakeTenda.calls == ["/goform/userLogin"]
+        assert "incorrectos" in sw.web_login_error
+        client = app.test_client()
+        assert client.put(f"/api/devices/{sw.id}", json={"web_password": "abc"}).status_code == 200
+        engine.run_discovery()
+        assert sw.web_login_error is None and _FakeTenda.calls[-1] == "/goform/loginout"
+
+
+def test_cudy_mac_table_is_read_page_by_page(monkeypatch):
+    from app.discovery import webswitch
+    macs = [f"00:11:22:00:01:{i:02X}" for i in range(12)]
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or "null")
+            calls.append((self.path, body))
+            logged_in = self.headers.get("X-CSRF-Token") == "tok" and self.headers.get("Cookie") == "token=tok"
+            if self.path == "/login.cgi":
+                answer = [0, "tok"] if body == ["admin", "p%40ss"] else [85]
+            elif not logged_in:
+                answer = -1
+            elif self.path == "/mac_get.cgi":
+                page, size = body
+                answer = [len(macs)] + [[m, 1, 9 if i else 3, 1]
+                                        for i, m in enumerate(macs)][(page - 1) * size:page * size]
+            else:
+                answer = 0
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(answer).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = f"127.0.0.1:{server.server_port}"
+    try:
+        table = webswitch.poll("cudy", host, "admin", "p@ss", S1)
+        assert table.ok, table.error
+        assert table.ports["3"] == {macs[0].lower()} and len(table.ports["9"]) == 11
+        assert [b for p, b in calls if p == "/mac_get.cgi"] == [[1, 5], [2, 5], [3, 5]]
+        assert calls[-1] == ("/logout.cgi", None)
+        with pytest.raises(webswitch.LoginRejected):
+            webswitch.poll("cudy", host, "admin", "bad", S1)
+    finally:
+        server.shutdown()

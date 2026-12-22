@@ -9,11 +9,12 @@ Homelab Hub combina varias fuentes en cada pasada (cada 10 minutos por defecto, 
 | Technitium (DHCP) | MAC, IPv4, hostname | 2 |
 | UniFi | Clientes, IPv6, puerto/AP por el que se conectan, equipos UniFi | 3 |
 | SNMP / LLDP | Qué MAC está en qué puerto de cada switch, y qué switch cuelga de cuál | — |
+| Web del switch | Qué MAC está en qué puerto, en switches sin SNMP | — |
 | ARP / NDP | Todo lo que responde en la red, IPv4 e IPv6 | — |
 | DNS inverso | Nombres para lo que nadie más nombra | 4 |
 
 Para la topología (de quién cuelga cada equipo) gana la fuente más concreta:
-manual > LLDP > SNMP > UniFi. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
+manual > LLDP > SNMP o web del switch > UniFi > deducido. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
 
 ## Technitium: crear un token
 
@@ -62,11 +63,21 @@ web: deja la casilla vacía para conservarlas.
 
 **Netgear, Cudy, Mokerlink:** en la interfaz web, apartado *SNMP* → activar v2c,
 comunidad de solo lectura. LLDP suele estar en *LLDP* o *Discovery*.
-Las gamas "Plus" / "Easy Smart" a veces no tienen SNMP: esos switches se verán igual,
-pero los equipos que cuelgan de ellos aparecerán colgando del switch anterior y
-podrás moverlos a mano.
+Las gamas "Plus" / "Easy Smart" a veces no tienen SNMP: mira el apartado siguiente.
 
-**Tenda:** la mayoría no tienen SNMP; mismo caso que el anterior.
+## Switches sin SNMP
+
+**Tenda TEG2208D y TEG2210P, Cudy HS108ES1 (web):** en la tabla de switches pon el
+método en **Web Tenda** o **Web Cudy** y escribe el usuario y la contraseña de su web. En cada pasada la app
+entra, lee la tabla MAC y cierra la sesión; no cambia nada en el switch. Si el switch
+rechaza la contraseña no se vuelve a intentar hasta que la guardes de nuevo, para no
+bloquear el acceso. Una actualización de firmware puede romper esta lectura. La
+contraseña viaja por HTTP sin cifrar, igual que cuando entras con el navegador.
+
+**Netgear GS308EP y otros sin tabla MAC:** márcalos como switch, sin más. Los equipos
+que compartan su puerto en el switch o router de arriba se cuelgan de él, sin número de
+puerto. Si en ese puerto hay dos switches sin tabla no se puede saber cuál es, y los
+equipos se quedan donde estaban: colócalos a mano.
 
 Después, en **Descubrimiento → Switches y router**, marca tus switches (por IP, MAC o
 nombre) si no se detectan solos. Los equipos UniFi se marcan automáticamente.
