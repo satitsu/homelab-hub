@@ -19,6 +19,8 @@ SETTINGS_SCHEMA = {
     "unifi_site": {"default": "default"},
     "unifi_verify_tls": {"default": "false"},
     "snmp_default_community": {"default": ""},  # read-only SNMP communities, shown in the UI
+    # SNMPv3 users tried on switches without their own login, one per line: user:authpass[:privpass]
+    "snmp_v3_defaults": {"default": "", "secret": True},
     "offline_after_minutes": {"default": "30"},
 }
 

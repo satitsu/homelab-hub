@@ -74,6 +74,17 @@ def drop_address_hostnames() -> int:
     return fixed
 
 
+def _own_credential(sw: Device) -> "snmp.Credential | None":
+    """The SNMP login set on this switch itself, if any."""
+    if sw.snmp_version == "3" and sw.snmp_v3_user:
+        return snmp.Credential(version="3", user=sw.snmp_v3_user, auth_pass=sw.snmp_v3_auth_pass or "",
+                               priv_pass=sw.snmp_v3_priv_pass or "", auth_proto=sw.snmp_v3_auth_proto or "",
+                               priv_proto=sw.snmp_v3_priv_proto or "")
+    if sw.snmp_community and sw.snmp_version != "3":
+        return snmp.Credential(version=sw.snmp_version or "2c", community=sw.snmp_community)
+    return None
+
+
 def merge_duplicate_routers() -> int:
     """A gateway can show up with two MACs (e.g. the UCG's LAN and switch MACs): one marked
     as router from the default route, the other by UniFi. Keep one router; the others hang
@@ -185,25 +196,32 @@ def _run() -> DiscoveryRun:
 
     # SNMP topology
     switches = Device.query.filter(Device.role.in_(["switch", "router", "ap"])).all()
-    # The default may list several communities ("mine,public"); they are tried in order.
-    defaults = [c.strip() for c in Setting.get("snmp_default_community").split(",") if c.strip()]
+    # Logins tried, in order, on switches without their own: the default communities
+    # ("mine,public"), then the default SNMPv3 users.
+    defaults = [snmp.Credential(community=c.strip()) for c in Setting.get("snmp_default_community").split(",")
+                if c.strip()] + snmp.parse_v3_list(Setting.get("snmp_v3_defaults"))
     tables, snmp_status = [], {}
     for sw in switches:
-        candidates = [sw.snmp_community] if sw.snmp_community else defaults
+        own = _own_credential(sw)
+        candidates = [own] if own else defaults
         host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
-        if not candidates or not host or sw.role == "ap" and not sw.snmp_community:
+        if not candidates or not host or sw.role == "ap" and not own:
             continue
         table, used = None, None
-        for i, community in enumerate(candidates):
-            table = snmp.poll(host, community, sw.mac_address, sw.snmp_version or "2c")
+        for i, cred in enumerate(candidates):
+            table = snmp.poll(host, cred, sw.mac_address)
             if table.ok:
                 used = i
                 break
         status = {"ok": table.ok, "error": table.error, "ports": len(table.ports), "lldp": len(table.lldp)}
-        if table.ok and not sw.snmp_community and len(candidates) > 1:
-            status["community"] = f"{used + 1} de {len(candidates)}"
-        elif not table.ok and len(candidates) > 1:
-            status["error"] = f"ninguna de las {len(candidates)} comunidades responde en {host}"
+        if table.ok:
+            status["login"] = table.credential.label() + (f", {used + 1} de {len(candidates)}" if not own else "")
+            if own and own.version == "3":
+                # Remember the detected protocols so the next run logs in at the first try.
+                sw.snmp_v3_auth_proto = sw.snmp_v3_auth_proto or (table.credential.auth_proto or None)
+                sw.snmp_v3_priv_proto = sw.snmp_v3_priv_proto or (table.credential.priv_proto or None)
+        elif len(candidates) > 1:
+            status["error"] = f"ninguno de los {len(candidates)} accesos SNMP responde en {host}"
         snmp_status[sw.display_name] = status
         if table.ok:
             tables.append(table)

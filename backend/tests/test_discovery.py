@@ -129,23 +129,49 @@ def test_snmp_tries_default_communities_in_order(app, monkeypatch):
     from app.models import Device, Setting, db
     tried = []
 
-    def fake_poll(host, community, mac, version="2c"):
-        tried.append(community)
-        if community == "public":
-            return SwitchTable(mac=mac, sysname="sw1", ports={"1": {NAS}})
+    def fake_poll(host, cred, mac):
+        tried.append(cred.community or cred.user)
+        if cred.user == "admin":
+            return SwitchTable(mac=mac, sysname="sw1", ports={"1": {NAS}}, credential=cred)
         return SwitchTable(mac=mac, ok=False, error="timeout")
 
     monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
     monkeypatch.setattr(snmp_mod, "poll", fake_poll)
     with app.app_context():
         Setting.set("snmp_default_community", "mine, public")
+        Setting.set("snmp_v3_defaults", "monitor:pass1\nadmin:secret12:privkey12")
         Setting.set("rdns_enabled", "false")
         db.session.add(Device(mac_address=S1, role="switch", management_ip="10.0.0.2"))
         db.session.commit()
         run = engine.run_discovery()
-        assert tried == ["mine", "public"]
+        assert tried == ["mine", "public", "monitor", "admin"]
         status = json.loads(run.log)["snmp"]["switches"]
-        assert list(status.values())[0]["community"] == "2 de 2"
+        assert list(status.values())[0]["login"] == "usuario admin, 4 de 4"
+
+
+def test_snmpv3_login_detects_protocols(monkeypatch):
+    from app.discovery import snmp as snmp_mod
+    cred = snmp_mod.parse_v3_list("admin:authpass1:privpass1")[0]
+    assert cred.args()[:6] == ["-v", "3", "-u", "admin", "-l", "authPriv"]
+    calls = []
+
+    def fake_run(cmd, timeout):
+        a, x = cmd[cmd.index("-a") + 1], cmd[cmd.index("-x") + 1]
+        calls.append((a, x))
+        if (a, x) == ("MD5", "DES"):
+            return '.1.3.6.1.2.1.1.5.0 = STRING: "netgear-gs308"', ""
+        return "", "snmpget: Authentication failure (incorrect password, community or key)"
+
+    monkeypatch.setattr(snmp_mod, "_run", fake_run)
+    found, sysname, error = snmp_mod.login("10.0.0.2", cred)
+    assert sysname == "netgear-gs308" and error is None
+    assert (found.auth_proto, found.priv_proto) == ("MD5", "DES")
+    assert calls == [("SHA", "AES"), ("SHA", "DES"), ("MD5", "AES"), ("MD5", "DES")]
+
+    # A host that does not answer is not retried with every combination.
+    calls.clear()
+    monkeypatch.setattr(snmp_mod, "_run", lambda cmd, t: (calls.append(1), ("", "Timeout: No Response from 10.0.0.2"))[1])
+    assert snmp_mod.login("10.0.0.2", cred)[0] is None and len(calls) == 1
 
 
 def test_duplicate_router_is_folded(app):

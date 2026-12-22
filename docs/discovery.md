@@ -37,6 +37,21 @@ Activa SNMP v2c de **solo lectura** y, si el switch lo permite, LLDP. En
 `micomunidad,public`): en cada switch se prueban en orden hasta que una responde. Si
 un switch usa otra distinta, ponla en su casilla de la tabla de switches.
 
+### SNMPv3 (usuario y contraseña)
+
+Para los switches que piden usuario y contraseña:
+
+- **Usuarios SNMPv3 por defecto**: uno por línea, `usuario:contraseña` (solo
+  autenticación) o `usuario:contraseña:clave de cifrado` (autenticación y cifrado).
+  Se prueban después de las comunidades, en orden, en los switches sin acceso propio.
+- **Por switch**: en la tabla, pon la versión en `3` y escribe su usuario y
+  contraseñas. Si dejas el usuario vacío se usan los usuarios por defecto.
+
+Los protocolos (SHA, MD5 o SHA-256 para la contraseña; AES o DES para el cifrado)
+se detectan solos y se recuerdan para el siguiente escaneo. net-snmp exige
+contraseñas de al menos 8 caracteres. Las contraseñas no se vuelven a mostrar en la
+web: deja la casilla vacía para conservarlas.
+
 **MikroTik (RouterOS):**
 
 ```

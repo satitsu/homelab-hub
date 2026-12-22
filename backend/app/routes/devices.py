@@ -24,6 +24,7 @@ bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
 # Fields the user may edit directly. Fields with a *_source column are stored as "manual".
 _PLAIN_FIELDS = {"alias", "icon", "role", "notes", "management_ip", "snmp_community", "snmp_version",
+                 "snmp_v3_user", "snmp_v3_auth_pass", "snmp_v3_priv_pass", "snmp_v3_auth_proto", "snmp_v3_priv_proto",
                  "hardware_id", "vm_id", "parent_port"}
 _SOURCED_FIELDS = {"hostname", "device_type"}
 
@@ -60,8 +61,12 @@ def _apply_user_edit(device: Device, data: dict) -> None:
         value = data[key]
         if key == "role" and value not in ROLES:
             raise ValueError(f"role must be one of {', '.join(ROLES)}")
-        if key == "snmp_community" and value == "":
+        if key in ("snmp_community", "snmp_v3_user", "snmp_v3_auth_proto", "snmp_v3_priv_proto") and value == "":
             value = None
+        if key in ("snmp_v3_auth_pass", "snmp_v3_priv_pass"):
+            if value is None:
+                continue  # not sent = keep the stored password
+            value = value or None  # "" clears it
         setattr(device, key, value)
     for key in _SOURCED_FIELDS & data.keys():
         setattr(device, key, data[key] or None)
