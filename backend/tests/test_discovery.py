@@ -188,3 +188,55 @@ def test_duplicate_router_is_folded(app):
         # b has more children, so b is kept and a folds into it
         assert merge_duplicate_routers() == 1
         assert a.role == "host" and a.parent_id == b.id and y.parent_id == b.id
+
+
+def test_device_on_router_port_hangs_from_router():
+    from app.discovery.topology import above_switches, infer
+    WAN, LAN = "aa:00:00:00:00:60", "aa:00:00:00:00:65"   # router seen by switches under its LAN MAC
+    s1 = SwitchTable(mac=S1, ports={"ether1": {LAN, NAS, PC}, "ether2": {TV}})
+    s2 = SwitchTable(mac=S2, ports={"0/5": {LAN, NAS, S1, TV}, "0/1": {PC}})
+    routers = {WAN, LAN}
+    placed = infer([s1, s2], routers)
+    assert NAS not in placed                      # only ever seen on uplinks
+    assert placed[PC] == (S2, "0/1") and placed[TV] == (S1, "ether2")
+    assert above_switches([s1, s2], routers, placed) == {NAS}
+
+
+def test_router_fold_keeps_lan_entry_and_fixes_old_fold(app):
+    from app.discovery.engine import merge_duplicate_routers, router_macs
+    from app.models import Device, db
+    from app.routes.devices import add_address
+    with app.app_context():
+        lan = Device(mac_address="aa:00:00:00:00:65", role="router", hostname="ucg")
+        wan = Device(mac_address="aa:00:00:00:00:60", role="router", hostname="ucg")
+        db.session.add_all([lan, wan]); db.session.flush()
+        add_address(lan, "10.10.8.1", "arp"); add_address(wan, "79.116.1.1", "unifi")
+        for mac in (NAS, PC):
+            db.session.add(Device(mac_address=mac, role="host", parent_id=wan.id))
+        # an earlier version kept the WAN entry (more children) and folded the LAN one
+        lan.role, lan.parent_id, lan.parent_port = "host", wan.id, "misma máquina"
+        db.session.flush()
+        merge_duplicate_routers()
+        assert lan.role == "router" and lan.parent_id is None
+        assert wan.role == "host" and wan.parent_id == lan.id
+        assert all(d.parent_id == lan.id for d in Device.query.filter(Device.mac_address.in_([NAS, PC])))
+        assert router_macs() == {lan.mac_address, wan.mac_address}
+
+
+def test_run_moves_router_port_device_off_switch(app, monkeypatch):
+    from app.discovery import engine, local_scan, snmp as snmp_mod
+    from app.models import Device, Setting, db
+    monkeypatch.setattr(local_scan, "scan", lambda *a, **k: SourceResult("arp", skipped=True))
+    monkeypatch.setattr(snmp_mod, "poll", lambda host, cred, mac: SwitchTable(
+        mac=mac, sysname="sw1", ports={"ether1": {R, NAS}, "ether2": {PC}}, credential=cred))
+    with app.app_context():
+        Setting.set("snmp_default_community", "public")
+        Setting.set("rdns_enabled", "false")
+        router = Device(mac_address=R, role="router")
+        sw = Device(mac_address=S1, role="switch", management_ip="10.0.0.2")
+        db.session.add_all([router, sw]); db.session.flush()
+        nas = Device(mac_address=NAS, role="host", parent_id=sw.id, parent_port="ether1", parent_source="snmp")
+        db.session.add(nas); db.session.commit()
+        engine.run_discovery()
+        assert (nas.parent_id, nas.parent_source) == (router.id, "fdb")
+        assert Device.query.filter_by(mac_address=PC).one().parent_id == sw.id
