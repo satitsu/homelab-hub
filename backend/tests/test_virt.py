@@ -45,7 +45,7 @@ def serve():
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer(("127.0.0.1", 0), Fake)
+        server = HTTPServer(("0.0.0.0", 0), Fake)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
         return f"http://127.0.0.1:{server.server_port}"
@@ -278,6 +278,60 @@ def test_arcane(app, serve, route):
     assert got["loki"]["parent_name"] == "nginx-oci"  # by name
     assert (got["c0"]["device_match"], got["c0"]["macs"]) == ("ip", ["02:42:0a:00:00:63"])
     assert "quitado" not in got and got["caido"]["status"] == "unknown"
+
+
+def test_arcane_agent_behind_a_reverse_proxy(app, serve):
+    """The agent of NAS220 reaches Arcane through a proxy container with its own LAN address:
+    that address is the proxy's, not the NAS's."""
+    from app.models import db, Device
+    from app.routes.devices import add_address
+    lan = [("00:e0:4c:00:00:12", "127.0.0.1", "NAS220"), ("36:f9:3a:00:00:99", "10.0.0.99", "caddy"),
+           ("7a:70:45:00:00:01", "10.0.0.200", None)]
+    for mac, ip, name in lan:
+        device = Device(mac_address=mac, role="host", hostname=name, online=True)
+        db.session.add(device)
+        add_address(device, ip, "arp")
+    db.session.commit()
+
+    caddy = container("caddy", "c" * 64)
+    caddy["NetworkSettings"]["Networks"] = {
+        "proxy": {"IPAddress": "172.26.0.2", "MacAddress": "7a:70:45:00:00:01"},
+        "lan": {"IPAddress": "10.0.0.99", "MacAddress": "36:f9:3a:00:00:99"}}
+    client = app.test_client()
+    add(client, kind="synology", name="DS220", url=serve(synology_handler([])), username="hub", secret="ok")
+    add(client, kind="docker", name="Torre", url=serve(docker_handler([caddy])).replace("127.0.0.1", "127.0.0.2"))
+
+    def arcane(method, path, headers, body):
+        if "containers" in path:
+            return 200, {"data": [container("solo-arcane", "f" * 64)] if "/a/" in path else [], "pagination": {"totalItems": 1}}
+        return 200, {"data": [
+            {"id": "a", "name": "NAS220", "apiUrl": "agent://nas220", "enabled": True, "agentHost": {"publicIp": "10.0.0.99"}},
+            {"id": "b", "name": "suelto", "apiUrl": "agent://suelto", "enabled": True, "agentHost": {"publicIp": "10.0.0.99"}},
+        ], "pagination": {"totalItems": 2}}
+
+    add(client, kind="arcane", name="Arcane", url=serve(arcane).replace("127.0.0.1", "127.0.0.3"), secret="k")
+    got = nodes(client)
+    assert got["caddy"]["macs"][-1] == "36:f9:3a:00:00:99" and got["caddy"]["device_match"] == "mac"
+    assert "NAS220" not in got  # the same machine as DS220, by the name it has on the LAN
+    assert got["solo-arcane"]["parent_name"] == "DS220"
+    assert got["DS220"]["ipv4"] == ["127.0.0.1"]
+    assert got["suelto"]["ipv4"] == [] and got["suelto"]["device_id"] is None
+    lan = {d["hostname"]: d for d in client.get("/api/devices").json["data"]}
+    assert lan["caddy"]["virt"]["name"] == "caddy"
+
+
+def test_host_with_two_macs_uses_the_real_one(app, serve):
+    from datetime import datetime
+    from app.models import db, Device
+    from app.routes.devices import add_address
+    for mac, name in (("6c:1f:f7:00:00:01", "UNRAID"), ("52:b3:fe:00:00:01", None)):
+        device = Device(mac_address=mac, role="host", hostname=name, online=True, last_seen=datetime(2026, 12, 23))
+        db.session.add(device)
+        add_address(device, "127.0.0.1", "arp")
+    db.session.commit()
+    client = app.test_client()
+    add(client, kind="docker", name="Torre", url=serve(docker_handler([])))
+    assert nodes(client)["Torre"]["macs"] == ["6c:1f:f7:00:00:01"]
 
 
 def test_unraid(app, serve):

@@ -1,6 +1,7 @@
 """Link virtual machines and containers with the devices seen on the LAN, and with each other."""
 import socket
 
+from ..discovery.enrich import is_random_mac
 from ..models import Device, VirtNode
 
 HOST_ORDER = {"proxmox": 0, "unraid": 1, "synology": 2, "docker": 3, "arcane": 4, "portainer": 5}
@@ -27,12 +28,31 @@ def _is_ancestor(node: VirtNode, of: VirtNode, by_id: dict) -> bool:
     return False
 
 
+def _by_mac(node: VirtNode, by_mac: dict[str, Device]) -> Device | None:
+    """A container in several networks has several MACs: the one seen with that same IP is
+    the good one, then any that is online."""
+    found = [(by_mac[i["mac"]], i) for i in node.interfaces() if i.get("mac") in by_mac]
+    if not found:
+        return None
+    return max(found, key=lambda f: (bool(set(f[1]["ipv4"]) & set(f[0].ipv4())), f[0].online))[0]
+
+
+def _hints(nodes: list[VirtNode]) -> dict[int, str]:
+    """{host id: address its agent connects from}, without the ones that are a reverse
+    proxy's: a container's address, or the same for several agents."""
+    seen = {n.id: n.info["seen_from"] for n in nodes if n.kind == "host" and n.info.get("seen_from")}
+    containers = {ip for n in nodes if n.kind == "docker" for i in n.interfaces() for ip in i["ipv4"]}
+    counts = list(seen.values())
+    return {k: ip for k, ip in seen.items() if ip not in containers and counts.count(ip) == 1}
+
+
 def link_devices(nodes: list[VirtNode]) -> None:
     devices = Device.query.all()
     by_mac = {d.mac_address: d for d in devices}
     by_ip, by_name = {}, {}
-    # An address can be left on an old device: the one seen last wins.
-    for d in sorted(devices, key=lambda d: (d.online, str(d.last_seen or ""))):
+    # An address can be left on an old device: the one seen last wins. Unraid also answers for
+    # its address with a second, made-up MAC (the bridge to its containers): the real one wins.
+    for d in sorted(devices, key=lambda d: (d.online, str(d.last_seen or ""), not is_random_mac(d.mac_address))):
         for ip in d.ipv4():
             by_ip[ip] = d
     for d in devices:
@@ -41,24 +61,26 @@ def link_devices(nodes: list[VirtNode]) -> None:
 
     taken = set()
     for node in nodes:
-        found, how = None, None
-        for iface in node.interfaces():
-            found = by_mac.get(iface.get("mac"))
-            if found:
-                how = "mac"
-                break
+        found = _by_mac(node, by_mac)
+        how = "mac" if found else None
         if found is None and node.kind == "host":
             found = next((by_ip[ip] for i in node.interfaces() for ip in i["ipv4"] if ip in by_ip), None)
             how = "ip" if found else None
         node.device, node.device_match = found, how
         if found:
             taken.add(found.id)
-    for node in nodes:  # VMs whose source gives no MAC (Unraid)
-        if node.device is None and node.kind == "vm" and not any(i.get("mac") for i in node.interfaces()):
+    for node in nodes:  # VMs whose source gives no MAC (Unraid) and agents, whose address is not known
+        if node.device is None and node.kind in ("vm", "host") and not any(i.get("mac") for i in node.interfaces()):
             same = [d for d in by_name.get(node.name.lower(), []) if d.id not in taken]
             if len(same) == 1:
                 node.device, node.device_match = same[0], "name"
                 taken.add(same[0].id)
+    hints = _hints(nodes)
+    for node in nodes:
+        found = by_ip.get(hints.get(node.id))
+        if node.device is None and found and found.id not in taken:
+            node.device, node.device_match = found, "ip"
+            taken.add(found.id)
     for node in nodes:  # containers with their own LAN address, from a source that gives no MAC (Arcane)
         if node.device is None and node.kind == "docker" and not any(i.get("mac") for i in node.interfaces()):
             found = next((by_ip[ip] for i in node.interfaces() for ip in i["ipv4"] if ip in by_ip), None)
@@ -84,7 +106,7 @@ def _same_name(host: VirtNode, nodes: list[VirtNode], kinds: dict[int, str]) -> 
     is (agents that connect outwards). None if there is more than one."""
     names = {host.name.lower(), str(host.info.get("hostname") or "").lower()} - {""}
     same = [n for n in nodes if n.kind != "docker" and kinds[n.source_id] not in DOCKER_KINDS
-            and names & {n.name.lower(), (n.effective_alias or "").lower()}]
+            and names & {n.name.lower(), (n.effective_alias or "").lower(), ((n.device and n.device.hostname) or "").lower()}]
     return same[0] if len(same) == 1 else None
 
 
@@ -101,11 +123,12 @@ def link_hosts(nodes: list[VirtNode], kinds: dict[int, str]) -> set[int]:
             if ip not in owners or node.status == "running":
                 owners[ip] = node
     merged_into: dict[int, VirtNode] = {}
+    hints = _hints(nodes)
     for host in hosts:
         host.parent_id = None
         owner = next((owners[ip] for ip in sorted(_own_ips(host)) if ip in owners), None)
         if owner is None and kinds[host.source_id] in DOCKER_KINDS:
-            owner = _same_name(host, nodes, kinds)
+            owner = _same_name(host, nodes, kinds) or owners.get(hints.get(host.id))
         if owner is None or _is_ancestor(host, owner, by_id):
             for ip in _own_ips(host):
                 owners.setdefault(ip, host)

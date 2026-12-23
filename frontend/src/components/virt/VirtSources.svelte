@@ -46,7 +46,7 @@
         "En Arcane: menú lateral → Sistema → Claves API → Crear clave de API. En Arcane 2 o anterior: Ajustes → Claves API.",
         "Ponle un nombre (homelab-hub) y deja vacía la caducidad. Si te pide permisos, marca solo List en Environments y List en Containers. Copia la clave: solo se ve una vez.",
         "Con una sola clave se leen el Docker de Arcane y todos sus agentes.",
-        "Cada agente se cuelga de la VM o LXC que tenga su IP o su mismo nombre: si alguno sale suelto, llámalo igual que la máquina.",
+        "Cada agente se cuelga de la máquina que se llame igual: si alguno sale suelto, ponle en Arcane el nombre de su VM, LXC o NAS.",
       ],
     },
     portainer: {

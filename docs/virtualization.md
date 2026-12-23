@@ -67,7 +67,8 @@ puerto los datos de los contenedores, incluidas sus variables de entorno.
 *List* en *Environments* y *List* en *Containers*. La URL es `http://<IP-de-Arcane>:3552`.
 
 Con una clave se leen el Docker donde corre Arcane y todos sus agentes. Cada agente se cuelga de la
-VM o LXC que tenga su IP o, si no coincide ninguna, la que se llame igual. Arcane no da la MAC de los
+máquina que se llame igual (en su fuente, en su alias o en la LAN) o, si no hay ninguna, de la VM o LXC desde
+cuya IP se conecta. Si los agentes llegan a Arcane por un proxy inverso, esa IP es la del proxy y no se usa. Arcane no da la MAC de los
 contenedores: los que tienen IP propia en la LAN se emparejan por ella.
 
 ## Portainer
