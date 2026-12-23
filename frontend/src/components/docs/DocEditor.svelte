@@ -330,7 +330,7 @@
     padding: 1rem;
     overflow-y: auto;
     outline: none;
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font-family: var(--pico-font-family);
     font-size: 0.95rem;
     line-height: 1.6;
     direction: ltr;

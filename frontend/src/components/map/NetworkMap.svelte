@@ -4,6 +4,7 @@
   import dagre from "cytoscape-dagre";
   import { get, put } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
+  import { FONT_FAMILY } from "../../lib/font.js";
 
   cytoscape.use(dagre);
 
@@ -86,7 +87,7 @@
               "text-halign": "center",
               "font-size": "7px",
               "font-weight": "400",
-              "font-family": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+              "font-family": FONT_FAMILY,
               "font-style": "italic",
               color: "#333",
               "text-outline-width": 0,
@@ -151,6 +152,7 @@
               "curve-style": "bezier",
               label: "data(label)",
               "font-size": "9px",
+              "font-family": FONT_FAMILY,
               color: "#999",
               "text-rotation": "autorotate",
             },

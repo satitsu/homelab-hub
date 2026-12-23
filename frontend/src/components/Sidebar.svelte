@@ -130,6 +130,7 @@
     overflow-y: auto;
     flex-shrink: 0;
     height: 100vh;
+    letter-spacing: -0.02em;
     position: sticky;
     top: 0;
   }
@@ -158,6 +159,7 @@
     padding: 0.35rem 1rem;
     text-decoration: none;
     color: var(--pico-muted-color, #aaa);
+    font-weight: 500;
     border-radius: 0;
     transition: background 0.15s;
     width: 100%;

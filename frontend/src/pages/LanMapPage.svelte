@@ -4,6 +4,7 @@
   import dagre from "cytoscape-dagre";
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
+  import { FONT_FAMILY } from "../lib/font.js";
   import { brandIcon, genericIcon, probeImage, UNPLACED_ICON } from "../lib/deviceIcons.js";
   import { resolveVirtIcon } from "../lib/virtIcons.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
@@ -91,7 +92,7 @@
         width: 34,
         height: 34,
         label: "data(label)",
-        "font-size": 9,
+        "font-size": 9, "font-family": FONT_FAMILY,
         "text-wrap": "wrap",
         "text-valign": "bottom",
         "text-margin-y": 4,
@@ -118,7 +119,7 @@
     { selector: "edge[?manual]", style: { "line-style": "dashed" } },
     {
       selector: "edge.show-port",
-      style: { label: "data(port)", "font-size": 8, color: "#64748b", "text-rotation": "autorotate", "text-background-color": "#fff", "text-background-opacity": 1 },
+      style: { label: "data(port)", "font-size": 8, "font-family": FONT_FAMILY, color: "#64748b", "text-rotation": "autorotate", "text-background-color": "#fff", "text-background-opacity": 1 },
     },
   ];
 

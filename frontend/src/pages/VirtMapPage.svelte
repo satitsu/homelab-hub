@@ -5,6 +5,7 @@
   import dagre from "cytoscape-dagre";
   import { get, post } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
+  import { FONT_FAMILY } from "../lib/font.js";
   import { KIND_LABELS, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
   import { clusterPositions } from "../lib/virtLayout.js";
   import VirtPanel from "../components/virt/VirtPanel.svelte";
@@ -70,7 +71,7 @@
       style: {
         "background-color": "#ffffff", "background-image": "data(icon)", "background-fit": "none", "background-clip": "none",
         "background-width": "66%", "background-height": "66%", "border-width": 2, "border-color": "#94a3b8",
-        width: 36, height: 36, label: "data(label)", "font-size": 9, "text-wrap": "wrap", "text-valign": "bottom", "text-margin-y": 4,
+        width: 36, height: 36, label: "data(label)", "font-size": 9, "font-family": FONT_FAMILY, "text-wrap": "wrap", "text-valign": "bottom", "text-margin-y": 4,
         color: "#334155", "text-background-color": "#ffffff", "text-background-opacity": 0.85, "text-background-padding": 1,
         "min-zoomed-font-size": 6,
       },
