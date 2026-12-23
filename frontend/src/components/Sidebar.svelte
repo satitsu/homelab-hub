@@ -10,7 +10,7 @@
     { key: "misc", label: "Misc" },
   ];
 
-  let inventoryExpanded = true;
+  let inventoryExpanded = false;
 
   function isActive(itemPath, currentPath) {
     if (itemPath === "/") return currentPath === "/";
@@ -28,7 +28,7 @@
 
 <nav class="sidebar">
   <ul class="nav-list">
-    <li class="section">
+    <li>
       <div 
         class="section-header" 
         class:active={isInventoryActive($location)}
@@ -143,16 +143,19 @@
     display: flex;
     flex-direction: column;
   }
-  .nav-list > li {
+  /* Pico pads every nav li and pulls its links out with negative margins. */
+  .nav-list li {
     display: block;
     width: 100%;
-    padding-left: 0;
+    margin: 0;
+    padding: 0;
   }
   .sidebar li a {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.6rem 1rem;
+    margin: 0;
+    padding: 0.35rem 1rem;
     text-decoration: none;
     color: var(--pico-muted-color, #aaa);
     border-radius: 0;
@@ -173,15 +176,11 @@
     text-align: center;
     flex-shrink: 0;
   }
-  .section {
-    margin: 0;
-    display: block;
-  }
   .section-header {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.6rem 1rem;
+    padding: 0.35rem 1rem;
     color: var(--pico-muted-color, #aaa);
     font-weight: 500;
     cursor: pointer;
@@ -232,16 +231,8 @@
     display: flex;
     flex-direction: column;
   }
-  .subsection li {
-    margin: 0;
-    display: block;
-    width: 100%;
-  }
-  .subsection a {
-    padding: 0.5rem 1rem 0.5rem 2.5rem;
+  .sidebar .subsection a {
+    padding: 0.2rem 1rem 0.2rem 3rem;
     font-size: 0.9rem;
-    display: flex;
-    width: 100%;
-    box-sizing: border-box;
   }
 </style>
