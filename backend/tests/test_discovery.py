@@ -412,3 +412,69 @@ def test_lldp_to_router_wan_mac_hangs_from_lan_router(app, monkeypatch):
         engine.run_discovery()
         assert sw.parent_id == lan.id
         assert wan.role == "host" and wan.parent_id == lan.id
+
+
+@pytest.mark.parametrize("hashed", [False, True])
+def test_cudy_gs_mac_table(hashed):
+    import hashlib
+    from urllib.parse import parse_qs
+    from app.discovery import webswitch
+    macs = [f"0011220002{i:02x}" for i in range(70)]     # 5 batches: more than one page of 4
+    batches = [macs[i:i + 16] for i in range(0, 70, 16)]
+    good = hashlib.sha256(b"secret").hexdigest() if hashed else "secret"
+    login_page = 'var logonInfo = new Array(%d, 0, 0); action="logon.cgi" ' + ("sha256.min.js" if hashed else "")
+    calls, state = [], {"pending": 0, "next": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def out(self, text, cookie=False):
+            self.send_response(200)
+            if cookie:
+                self.send_header("Set-Cookie", "Cookies=abc; path=/")
+            self.end_headers()
+            self.wfile.write(text.encode())
+
+        def do_POST(self):  # noqa: N802
+            calls.append(self.path)
+            form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            ok = form["username"] == ["admin"] and form["password"] == [good]
+            self.out("<script>location='homepage.html'</script>" if ok else login_page % 1, cookie=ok)
+
+        def do_GET(self):  # noqa: N802
+            calls.append(self.path)
+            if self.path == "/index.html" or "Cookies=abc" not in (self.headers.get("Cookie") or ""):
+                return self.out(login_page % 0)
+            if self.path == "/homepage.html":
+                return self.out("<frameset>")
+            if self.path.startswith("/freshdynamicmac.cgi"):
+                state["pending"] = 1
+                if "firstreq=1" in self.path:
+                    state["next"] = 0
+                return self.out("1;0;\n;")
+            if self.path.startswith("/logout.cgi"):
+                return self.out("")
+            if state["pending"]:                    # each batch takes a couple of polls
+                state["pending"] = 0
+                return self.out("2;0;\n;")
+            n = state["next"]
+            state["next"], state["pending"] = n + 1, 1
+            code = (5 if n == 0 else 7) if n == len(batches) - 1 else (4 if n == 0 else 6)
+            port = "0x1000000" if n else "0x2"
+            self.out(f"{code};{len(batches[n])};\n" + "".join(f"1,{m},{port},300;\n" for m in batches[n]))
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = f"127.0.0.1:{server.server_port}"
+    try:
+        table = webswitch.poll("cudy_gs", host, "admin", "secret", S1)
+        assert table.ok, table.error
+        assert {p: len(m) for p, m in table.ports.items()} == {"1": 16, "24": 54}
+        assert calls.count("/freshdynamicmac.cgi?firstreq=1&times=4") == 1
+        assert calls.count("/freshdynamicmac.cgi?firstreq=0&times=4") == 1
+        assert calls[-1] == "/logout.cgi?Cookies=abc"
+        with pytest.raises(webswitch.LoginRejected):
+            webswitch.poll("cudy_gs", host, "admin", "bad", S1)
+    finally:
+        server.shutdown()

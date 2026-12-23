@@ -4,9 +4,12 @@ There is no documented API: each driver repeats the requests that the switch's w
 makes. Drivers only log in, read and log out. A firmware update can break them.
 """
 import base64
+import hashlib
 import http.client
 import json
+import re
 import socket
+import time
 import urllib.parse
 
 from ..models.device import normalize_mac
@@ -37,13 +40,24 @@ class _Client:
         self.cookies: dict[str, str] = {}
 
     def request(self, path: str, body=None, headers: dict | None = None):
-        method = "GET" if body is None else "POST"
-        data = b"" if body in (None, "") else json.dumps(body, separators=(",", ":")).encode()
+        """Send ``body`` as JSON (None = GET) and return the JSON answer."""
+        data = None if body is None else b"" if body == "" else json.dumps(body, separators=(",", ":")).encode()
+        status, text = self.send(path, data, "application/json; charset=UTF-8", headers)
+        try:
+            return json.loads(text)
+        except ValueError as exc:
+            raise WebError(f"respuesta inesperada de {path.split('?')[0]} (HTTP {status}; ¿otro modelo?)") from exc
+
+    def send(self, path: str, data: bytes | None = None, content_type: str | None = None,
+             headers: dict | None = None) -> tuple[int, str]:
+        """One request (GET without ``data``, else POST). Returns (HTTP status, text)."""
+        method = "GET" if data is None else "POST"
         head = {"Host": self.host, "Connection": "keep-alive", "User-Agent": "Mozilla/5.0 homelab-hub",
                 "Accept": "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest",
-                "Origin": f"http://{self.host}", "Referer": f"http://{self.host}/",
-                "Content-Type": "application/json; charset=UTF-8"}
-        if body is not None:
+                "Origin": f"http://{self.host}", "Referer": f"http://{self.host}/"}
+        if content_type:
+            head["Content-Type"] = content_type
+        if data is not None:
             head["Content-Length"] = str(len(data))
         if self.cookies:
             head["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
@@ -53,7 +67,7 @@ class _Client:
         try:
             name, _, port = self.host.partition(":")
             with socket.create_connection((name, int(port or 80)), timeout=TIMEOUT) as sock:
-                sock.sendall(raw.encode("latin-1") + data)
+                sock.sendall(raw.encode("latin-1") + (data or b""))
                 resp = http.client.HTTPResponse(sock, method=method)
                 resp.begin()
                 text = resp.read().decode("utf-8", "replace")
@@ -62,10 +76,7 @@ class _Client:
         for value in resp.headers.get_all("Set-Cookie") or []:
             key, _, val = value.split(";")[0].partition("=")
             self.cookies[key.strip()] = val.strip()
-        try:
-            return json.loads(text)
-        except ValueError as exc:
-            raise WebError(f"respuesta inesperada de {where} (HTTP {resp.status}; ¿otro modelo?)") from exc
+        return resp.status, text
 
 
 # --- Tenda TEG2208D, TEG2210P ----------------------------------------------------------
@@ -153,11 +164,78 @@ def _cudy(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
             pass
 
 
+# --- Cudy GS1024E, GS108ES2 --------------------------------------------------------------
+# They answer SNMP, but do not publish their MAC table there.
+
+_CUDY_GS_END = ("5", "7")      # first field of the answer: last rows of the table
+_CUDY_GS_BATCHES = 4           # batches of 16 rows that the web page asks for at a time
+
+
+def _logon_error(html: str) -> str | None:
+    """The error code that the login page carries, or None if it is not the login page."""
+    if "logon.cgi" not in html:
+        return None
+    m = re.search(r"logonInfo\s*=\s*new Array\(\s*(\d+)", html)
+    return m.group(1) if m else "0"
+
+
+def _port_from_bitmap(bitmap: str) -> str:
+    """0x1000000 -> "24". A trunk has several bits: use its first port."""
+    bits = int(bitmap, 16)
+    return str((bits & -bits).bit_length() - 1)
+
+
+def _cudy_gs(client: _Client, user: str, password: str) -> list[tuple[str, str]]:
+    _, page = client.send("/index.html")
+    if "sha256" in page:       # newer firmware: the page sends the hash of the password
+        password = hashlib.sha256(password.encode()).hexdigest()
+    form = urllib.parse.urlencode({"username": user, "password": password, "logon": "Login"}).encode()
+    _, answer = client.send("/logon.cgi", form, "application/x-www-form-urlencoded")
+    error = _logon_error(answer)
+    if error in (None, "0"):   # not clear from the answer: is the home page open to us?
+        status, home = client.send("/homepage.html")
+        error = _logon_error(home) if status == 200 else "?"
+    if error == "2":
+        raise WebError("demasiadas sesiones abiertas en el switch")
+    if error is not None:
+        raise LoginRejected("usuario o contraseña incorrectos" if error == "1" else "acceso rechazado")
+    try:
+        rows: dict[str, str] = {}
+        batches, deadline = 0, time.monotonic() + 60
+        # The switch reads its table in the background. An answer is "<state>;<rows>;" and
+        # then "vlan,mac,port bitmap,age;" for each row; no rows = not ready yet.
+        _, text = client.send(f"/freshdynamicmac.cgi?firstreq=1&times={_CUDY_GS_BATCHES}")
+        while time.monotonic() < deadline:
+            fields = [f.strip() for f in text.split(";")]
+            if len(fields) < 2 or not fields[0].isdigit() or not fields[1].isdigit():
+                raise WebError("la tabla MAC no tiene el formato esperado")
+            state, count = fields[0], int(fields[1])
+            for entry in fields[2:2 + count]:
+                parts = entry.split(",")
+                if len(parts) >= 3 and int(parts[2], 16):
+                    rows[parts[1]] = _port_from_bitmap(parts[2])
+            if state in _CUDY_GS_END:
+                return [(port, mac) for mac, port in rows.items()]
+            batches += count > 0
+            if count and batches % _CUDY_GS_BATCHES == 0:
+                _, text = client.send(f"/freshdynamicmac.cgi?firstreq=0&times={_CUDY_GS_BATCHES}")
+            else:
+                time.sleep(0.08)
+                _, text = client.send("/dynamicmacentry.xml")
+        raise WebError("el switch no terminó de enviar su tabla MAC")
+    finally:
+        try:
+            # The Logout button sends the session in the address too.
+            client.send("/logout.cgi?" + "; ".join(f"{k}={v}" for k, v in client.cookies.items()).replace(" ", "%20"))
+        except WebError:
+            pass
+
+
 # Chosen for switches that have neither SNMP nor a MAC table (e.g. Netgear GS308EP).
 NO_TABLE = "none"
 
 # driver name -> function(client, user, password) returning (port, MAC) rows
-DRIVERS = {"tenda": _tenda, "cudy": _cudy}
+DRIVERS = {"tenda": _tenda, "cudy": _cudy, "cudy_gs": _cudy_gs}
 
 
 def poll(driver: str, host: str, user: str, password: str, switch_mac: str) -> SwitchTable:
