@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { get, put, post } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
+  import AliasEditor from "../components/lan/AliasEditor.svelte";
 
   let settings = null;
   let secrets = { technitium_token: "", unifi_api_key: "", snmp_v3_defaults: "" };
@@ -33,13 +34,45 @@
 
   async function loadSwitches() {
     const res = await get("/devices");
-    switches = res.data
+    switches = sortSwitches(res.data
       .filter((d) => d.role === "switch" || d.role === "router")
-      .map(editable);
+      .map(editable));
+  }
+
+  // Order of the switch table, remembered in this browser.
+  const SORTS = { name: "Nombre", ip: "IP", mac: "MAC" };
+  let sortKey = localStorage.getItem("discoverySwitchSort") || "ip";
+  if (!(sortKey in SORTS)) sortKey = "ip";
+  let sortDir = localStorage.getItem("discoverySwitchSortDir") === "-1" ? -1 : 1;
+
+  function sortSwitches(list) {
+    const value = {
+      name: (d) => d.display_name,
+      ip: (d) => d._sortIp,
+      mac: (d) => d.mac_address,
+    }[sortKey];
+    return [...list].sort((a, b) => {
+      const x = value(a), y = value(b);
+      if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1);  // without IP: always last
+      return sortDir * x.localeCompare(y, "es", { numeric: true, sensitivity: "base" });
+    });
+  }
+
+  function applySort() {
+    localStorage.setItem("discoverySwitchSort", sortKey);
+    localStorage.setItem("discoverySwitchSortDir", String(sortDir));
+    switches = sortSwitches(switches);
+  }
+
+  function aliasSaved(e) {
+    // Only the name changes: keep what is typed and not saved yet in the row.
+    const { id, alias, display_name } = e.detail;
+    switches = sortSwitches(switches.map((s) => (s.id === id ? { ...s, alias, display_name } : s)));
   }
 
   function editable(d) {
-    return { ...d, snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
+    // _sortIp: the saved IP, so that a row does not move while its IP is being typed.
+    return { ...d, _sortIp: d.management_ip || d.ipv4?.[0] || "", snmp_version: d.snmp_version || "2c", _community: d.snmp_community || "",
       _method: d.web_driver || d.snmp_version || "2c", _webuser: d.web_user || "", _webpass: "",
       _v3user: d.snmp_v3_user || "", _v3auth: "", _v3priv: "" };
   }
@@ -123,8 +156,8 @@
       const saved = (await put(`/devices/${sw.id}`, body)).data;
       addToast(`${sw.display_name} guardado`, "success");
       // Refresh only this row: the others may have changes not saved yet.
-      switches = switches.map((s) => (s.id === sw.id ? editable(saved) : s))
-        .filter((s) => s.role === "switch" || s.role === "router");
+      switches = sortSwitches(switches.map((s) => (s.id === sw.id ? editable(saved) : s))
+        .filter((s) => s.role === "switch" || s.role === "router"));
     } catch (e) {
       addToast(e.message, "error");
     }
@@ -288,12 +321,21 @@
     <article>
       <header><strong>Switches y router</strong> <small>los que tengan SNMP o acceso web darán la topología</small></header>
       {#if switches.length}
+        <div class="sort-bar">
+          <label for="switch-sort">Ordenar por</label>
+          <select id="switch-sort" bind:value={sortKey} on:change={applySort}>
+            {#each Object.entries(SORTS) as [value, label]}<option {value}>{label}</option>{/each}
+          </select>
+          <button type="button" class="secondary outline small" title="Invertir el orden"
+            aria-label={sortDir > 0 ? "Orden ascendente, invertir" : "Orden descendente, invertir"}
+            on:click={() => { sortDir = -sortDir; applySort(); }}>{sortDir > 0 ? "▲" : "▼"}</button>
+        </div>
         <table>
           <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Método</th><th>Acceso</th><th></th></tr></thead>
           <tbody>
             {#each switches as sw (sw.id)}
               <tr>
-                <td>{sw.display_name}<br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
+                <td><AliasEditor device={sw} on:saved={aliasSaved} /><br /><small class="muted">{sw.mac_address} · {sw.vendor || ""}</small></td>
                 <td><select bind:value={sw.role}><option value="router">router</option><option value="switch">switch</option><option value="host">no es switch</option></select></td>
                 <td><input bind:value={sw.management_ip} placeholder={sw.ipv4?.[0] || ""} /></td>
                 <td><select bind:value={sw._method}><option value="2c">SNMP 2c</option><option value="1">SNMP 1</option><option value="3">SNMP 3</option>{#each Object.entries(WEB_METHODS) as [value, label]}<option {value}>{label}</option>{/each}</select></td>
@@ -342,6 +384,9 @@
   .small { padding: 0.25rem 0.6rem; font-size: 0.85rem; width: auto; }
   td input, td select { margin: 0; padding: 0.3rem 0.5rem; height: auto; }
   td ul { margin: 0.3rem 0 0; }
+  .sort-bar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .sort-bar label, .sort-bar select, .sort-bar button { margin: 0; width: auto; }
+  .sort-bar select { padding: 0.3rem 2rem 0.3rem 0.5rem; height: auto; }
   .add-switch { display: flex; gap: 0.5rem; margin-top: 1rem; }
   .add-switch input { margin: 0; }
   .add-switch button { width: auto; margin: 0; white-space: nowrap; }
