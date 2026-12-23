@@ -1,5 +1,6 @@
 <script>
   import Sidebar from "./Sidebar.svelte";
+  import { theme, toggleTheme } from "../lib/theme.js";
 
   // In production (Docker), use relative URLs. In dev, use explicit URL for proxy.
   const API_BASE = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:5001');
@@ -72,6 +73,9 @@
   <header class="header">
     <h1>Home Lab Hub</h1>
     <div class="header-actions">
+      <button class="btn btn-secondary" on:click={toggleTheme}>
+        {$theme === "dark" ? "Modo claro" : "Modo oscuro"}
+      </button>
       <button class="btn btn-primary" on:click={exportDatabase}>Export Data</button>
       <button class="btn btn-secondary" on:click={triggerImport}>Import Data</button>
       <input id="import-file-input" type="file" accept=".json" style="display: none;" on:change={importDatabase} />
@@ -94,7 +98,8 @@
   }
   
   .header {
-    background-color: #1a1d23;
+    background-color: var(--app-header-background);
+    border-bottom: 1px solid var(--pico-muted-border-color);
     color: white;
     padding: 1rem 1.5rem;
     display: flex;
@@ -104,6 +109,7 @@
   
   .header h1 {
     margin: 0;
+    color: #fff;
     font-size: 1.5rem;
   }
   

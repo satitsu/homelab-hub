@@ -63,6 +63,7 @@
   .modal-container {
     background: var(--pico-background-color, #1a1a1a);
     border-radius: 8px;
+    border: 1px solid var(--pico-muted-border-color, #444);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
     width: 100%;
     max-height: 90vh;
@@ -76,12 +77,12 @@
     justify-content: space-between;
     align-items: center;
     padding: 1.25rem 1.5rem;
-    border-bottom: 1px solid #444;
+    border-bottom: 1px solid var(--pico-muted-border-color, #444);
   }
   
   .modal-header h2 {
     margin: 0;
-    color: #fff;
+    color: var(--pico-h2-color, #fff);
     font-size: 1.25rem;
   }
   

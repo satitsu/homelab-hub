@@ -6,6 +6,7 @@
   import { get, post } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { FONT_FAMILY } from "../lib/font.js";
+  import { mapColors, theme } from "../lib/theme.js";
   import { KIND_LABELS, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
   import { clusterPositions } from "../lib/virtLayout.js";
   import VirtPanel from "../components/virt/VirtPanel.svelte";
@@ -65,27 +66,27 @@
     return elements;
   }
 
-  const style = [
+  const mapStyle = (colors) => [
     {
       selector: "node",
       style: {
         "background-color": "#ffffff", "background-image": "data(icon)", "background-fit": "none", "background-clip": "none",
-        "background-width": "66%", "background-height": "66%", "border-width": 2, "border-color": "#94a3b8",
+        "background-width": "66%", "background-height": "66%", "border-width": 2, "border-color": colors.border,
         width: 36, height: 36, label: "data(label)", "font-size": 9, "font-family": FONT_FAMILY, "text-wrap": "wrap", "text-valign": "bottom", "text-margin-y": 4,
-        color: "#334155", "text-background-color": "#ffffff", "text-background-opacity": 0.85, "text-background-padding": 1,
+        color: colors.label, "font-weight": colors.labelWeight, "text-background-color": colors.labelBackground, "text-background-opacity": 0.85, "text-background-padding": 1,
         "min-zoomed-font-size": 6,
       },
     },
     { selector: 'node[kind = "host"]', style: { width: 68, height: 68, shape: "round-rectangle", "border-width": 3, "font-size": 13, "font-weight": "bold" } },
     { selector: 'node[kind = "vm"]', style: { width: 46, height: 46, shape: "round-rectangle", "font-size": 10 } },
     { selector: 'node[kind = "lxc"], node[kind = "oci"]', style: { width: 44, height: 44, shape: "hexagon", "font-size": 10 } },
-    { selector: 'node[status = "running"]', style: { "border-color": "#16a34a" } },
+    { selector: 'node[status = "running"]', style: { "border-color": colors.online } },
     { selector: 'node[status = "paused"]', style: { "border-color": "#d97706" } },
     { selector: 'node[status = "stopped"], node[status = "unknown"]', style: { opacity: 0.55, "border-style": "dashed" } },
     { selector: "node.match", style: { "border-color": "#f59e0b", "border-width": 4, "z-index": 10 } },
     { selector: "node.dim", style: { opacity: 0.15 } },
-    { selector: "node:selected", style: { "border-color": "#2563eb", "border-width": 4 } },
-    { selector: "edge", style: { width: 1.5, "line-color": "#cbd5e1", "curve-style": "bezier" } },
+    { selector: "node:selected", style: { "border-color": colors.selected, "border-width": 4 } },
+    { selector: "edge", style: { width: 1.5, "line-color": colors.edge, "curve-style": "bezier" } },
   ];
 
   function runLayout(roots) {
@@ -119,7 +120,7 @@
     const pan = cy ? { ...cy.pan() } : null;
     const zoom = cy?.zoom();
     if (!cy) {
-      cy = cytoscape({ container, elements, style, minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3 });
+      cy = cytoscape({ container, elements, style: mapStyle(mapColors($theme)), minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3 });
       cy.on("tap", "node", (e) => (selectedId = Number(e.target.id())));
       cy.on("tap", (e) => { if (e.target === cy) selectedId = null; });
     } else {
@@ -210,6 +211,8 @@
     }
     refreshTimer = setInterval(() => { if (!document.hidden) load({ keepView: true }); }, 120000);
   });
+  $: if (cy) cy.style(mapStyle(mapColors($theme)));
+
   onDestroy(() => {
     clearInterval(refreshTimer);
     cy?.destroy();
@@ -279,11 +282,11 @@
   .layout-switch button { border-radius: 0; background: transparent; color: var(--pico-primary); border: 1px solid var(--pico-primary); }
   .layout-switch button:first-child { border-radius: 6px 0 0 6px; }
   .layout-switch button:last-child { border-radius: 0 6px 6px 0; }
-  .layout-switch button.active { background: var(--pico-primary); color: #fff; }
+  .layout-switch button.active { background: var(--pico-primary-background); color: #fff; }
   .body { flex: 1; display: flex; min-height: 0; gap: 0.75rem; }
-  .map { flex: 1; min-width: 0; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: #f8fafc; }
-  .hint { position: absolute; top: 40%; width: 100%; text-align: center; color: #64748b; z-index: 1; }
-  .legend { display: flex; gap: 1.2rem; font-size: 0.8rem; color: #64748b; padding-top: 0.4rem; flex-wrap: wrap; }
+  .map { flex: 1; min-width: 0; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: var(--app-map-background); }
+  .hint { position: absolute; top: 40%; width: 100%; text-align: center; color: var(--pico-muted-color, #64748b); z-index: 1; }
+  .legend { display: flex; gap: 1.2rem; font-size: 0.8rem; color: var(--pico-muted-color, #64748b); padding-top: 0.4rem; flex-wrap: wrap; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; border: 2px solid; }
   .dot.on { border-color: #16a34a; }
   .dot.off { border-color: #94a3b8; border-style: dashed; }

@@ -413,7 +413,7 @@
   
   .info-value {
     font-size: 0.9rem;
-    color: #ffffff;
+    color: var(--pico-color, #ffffff);
     word-break: break-word;
     display: flex;
     align-items: center;

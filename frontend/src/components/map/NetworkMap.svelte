@@ -146,8 +146,8 @@
             selector: "edge",
             style: {
               width: 2,
-              "line-color": "#666",
-              "target-arrow-color": "#666",
+              "line-color": "#8b8b93",
+              "target-arrow-color": "#8b8b93",
               "target-arrow-shape": "triangle",
               "curve-style": "bezier",
               label: "data(label)",

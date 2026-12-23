@@ -1,0 +1,69 @@
+/* Colours on top of Pico. Dark is the default: white on black, with heavier text. */
+:root {
+  --app-header-background: #1a1d23;
+  --app-nav-color: var(--pico-muted-color);
+  --app-nav-active-color: var(--pico-primary);
+  --app-nav-active-background: transparent;
+  --app-nav-weight: 500;
+  --app-map-background: #f8fafc;
+  --app-icon-background: transparent;
+  --app-warn-color: #b45309;
+  --app-badge-background: #e2e8f0;
+  --app-badge-color: #475569;
+  --app-badge-on-background: #dcfce7;
+  --app-badge-on-color: #166534;
+  --app-badge-info-background: #e0f2fe;
+  --app-badge-info-color: #075985;
+}
+
+:root[data-theme="dark"] {
+  --pico-font-weight: 500;
+  --pico-background-color: #000;
+  --pico-color: #fafafa;
+  --pico-h1-color: #fff;
+  --pico-h2-color: #fff;
+  --pico-h3-color: #fff;
+  --pico-h4-color: #fff;
+  --pico-h5-color: #fafafa;
+  --pico-h6-color: #fafafa;
+  --pico-muted-color: #a1a1aa;
+  --pico-muted-border-color: #2e2e32;
+  --pico-table-border-color: #2e2e32;
+  --pico-card-background-color: #0c0c0e;
+  --pico-card-border-color: #2e2e32;
+  --pico-card-sectioning-background-color: #161618;
+  --pico-dropdown-background-color: #0c0c0e;
+  --pico-dropdown-border-color: #2e2e32;
+  --pico-dropdown-hover-background-color: #212124;
+  --pico-form-element-background-color: #131315;
+  --pico-form-element-active-background-color: #0c0c0e;
+  --pico-form-element-selected-background-color: #2e2e32;
+  --pico-form-element-border-color: #46464d;
+  --pico-form-element-color: #fff;
+  --pico-form-element-placeholder-color: #a1a1aa;
+  --pico-code-background-color: #1b1b1e;
+  --pico-code-color: #f4f4f5;
+  --pico-secondary-background: #3a3a40;
+  --pico-secondary-hover-background: #4d4d55;
+  --pico-ins-color: #4ade80;
+  --pico-del-color: #f87171;
+
+  --app-header-background: #000;
+  --app-nav-color: #fafafa;
+  --app-nav-active-color: #fff;
+  --app-nav-active-background: #26262a;
+  --app-nav-weight: 600;
+  --app-map-background: #000;
+  --app-icon-background: #fff; /* many brand logos are black */
+  --app-warn-color: #fbbf24;
+  --app-badge-background: #2e2e32;
+  --app-badge-color: #fafafa;
+  --app-badge-on-background: #14532d;
+  --app-badge-on-color: #bbf7d0;
+  --app-badge-info-background: #0c4a6e;
+  --app-badge-info-color: #e0f2fe;
+}
+
+:root[data-theme="dark"] :is(th, h1, h2, h3, h4, strong) {
+  font-weight: 700;
+}

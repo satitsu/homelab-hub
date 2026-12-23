@@ -115,7 +115,7 @@
   
   .shares-header h3 {
     margin: 0;
-    color: #fff;
+    color: var(--pico-h3-color, #fff);
   }
   
   .btn-add {

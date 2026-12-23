@@ -1,3 +1,4 @@
+import "./theme.css";
 import App from "./App.svelte";
 import { FONT_FAMILY, fontReady } from "./lib/font.js";
 
