@@ -1,7 +1,6 @@
 import App from "./App.svelte";
+import { FONT_FAMILY, fontReady } from "./lib/font.js";
 
-const app = new App({
-  target: document.getElementById("app"),
-});
+document.documentElement.style.setProperty("--pico-font-family-sans-serif", FONT_FAMILY);
 
-export default app;
+fontReady().then(() => new App({ target: document.getElementById("app") }));
