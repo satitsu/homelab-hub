@@ -20,6 +20,7 @@ from sqlalchemy import func, or_
 from ..discovery.webswitch import DRIVERS, NO_TABLE
 from ..models import db, Device, DeviceAddress
 from ..models.device import ROLES, normalize_mac
+from .virt import virt_by_device
 
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
@@ -128,9 +129,11 @@ def list_devices():
     if items:
         rows = Device.query.with_entities(Device.id, Device.alias, Device.hostname, Device.mac_address).all()
         names = {r.id: r.alias or r.hostname or r.mac_address for r in rows}
+    virt = virt_by_device()
     data = []
     for d in items:
         row = d.to_dict()
+        row["virt"] = virt.get(d.id)
         row["parent_name"] = names.get(d.parent_id)
         data.append(row)
     return jsonify(data=data, count=len(items))
@@ -139,6 +142,7 @@ def list_devices():
 @bp.route("/tree", methods=["GET"])
 def device_tree():
     devices = Device.query.all()
+    virt = virt_by_device()
     by_parent: dict[int | None, list[Device]] = {}
     for d in devices:
         by_parent.setdefault(d.parent_id, []).append(d)
@@ -146,6 +150,7 @@ def device_tree():
     def build(d: Device, seen: set[int]) -> dict:
         seen.add(d.id)
         node = d.to_dict()
+        node["virt"] = virt.get(d.id)
         kids = sorted(by_parent.get(d.id, []), key=lambda c: (c.role == "host", c.display_name.lower()))
         node["children"] = [build(c, seen) for c in kids if c.id not in seen]
         return node
@@ -162,6 +167,7 @@ def device_tree():
 def get_device(device_id):
     device = db.get_or_404(Device, device_id)
     result = device.to_dict()
+    result["virt"] = virt_by_device().get(device.id)
     path, node, seen = [], device.parent, set()
     while node is not None and node.id not in seen:
         seen.add(node.id)
