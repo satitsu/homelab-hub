@@ -13,7 +13,7 @@
   let timer;
 
   // Switches without SNMP whose MAC table is read from their web interface.
-  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy (HS108ES1)", cudy_gs: "Web Cudy (GS1024E, GS108ES2)", none: "Sin tabla MAC" };
+  const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy HS108ES1", cudy_gs: "Web Cudy GS1024E/GS108ES2", none: "Sin tabla MAC" };
 
   const sourceLabels = {
     technitium: "Technitium (DHCP)",
@@ -330,7 +330,8 @@
             aria-label={sortDir > 0 ? "Orden ascendente, invertir" : "Orden descendente, invertir"}
             on:click={() => { sortDir = -sortDir; applySort(); }}>{sortDir > 0 ? "▲" : "▼"}</button>
         </div>
-        <table>
+        <div class="table-scroll">
+        <table class="switches">
           <thead><tr><th>Equipo</th><th>Rol</th><th>IP de gestión</th><th>Método</th><th>Acceso</th><th></th></tr></thead>
           <tbody>
             {#each switches as sw (sw.id)}
@@ -343,19 +344,19 @@
                   {#if sw._method === "none"}
                     <small class="muted">Lo que cuelga de él se deduce por el switch de arriba</small>
                   {:else if sw._method in WEB_METHODS}
-                    <input autocomplete="off" bind:value={sw._webuser} placeholder="usuario (vacío = admin)" />
+                    <input autocomplete="off" bind:value={sw._webuser} placeholder="usuario: admin" />
                     <input type="password" autocomplete="new-password" bind:value={sw._webpass}
                       placeholder={sw.has_web_password ? "contraseña guardada" : "contraseña de la web"} />
                     {#if sw.web_login_error}<small class="err">{sw.web_login_error}</small>{/if}
                   {:else if sw._method === "3"}
-                    <input autocomplete="off" bind:value={sw._v3user} placeholder="usuario (vacío = por defecto)" />
+                    <input autocomplete="off" bind:value={sw._v3user} placeholder="usuario por defecto" />
                     <input type="password" autocomplete="new-password" bind:value={sw._v3auth}
                       placeholder={sw.has_snmp_v3_auth_pass ? "contraseña guardada" : "contraseña (mín. 8)"} />
                     <input type="password" autocomplete="new-password" bind:value={sw._v3priv}
-                      placeholder={sw.has_snmp_v3_priv_pass ? "clave de cifrado guardada" : "clave de cifrado (opcional)"} />
+                      placeholder={sw.has_snmp_v3_priv_pass ? "clave de cifrado guardada" : "clave cifrado (opcional)"} />
                     {#if sw.snmp_v3_auth_proto}<small class="muted">{sw.snmp_v3_auth_proto}{sw.snmp_v3_priv_proto ? `/${sw.snmp_v3_priv_proto}` : ""}</small>{/if}
                   {:else}
-                    <input autocomplete="off" bind:value={sw._community} placeholder="comunidad (vacío = por defecto)" />
+                    <input autocomplete="off" bind:value={sw._community} placeholder="comunidad por defecto" />
                   {/if}
                 </td>
                 <td><button class="small" on:click={() => saveSwitch(sw)}>Guardar</button></td>
@@ -363,6 +364,7 @@
             {/each}
           </tbody>
         </table>
+        </div>
       {:else}
         <p class="muted">Aún no hay switches. Lanza un descubrimiento y marca aquí los tuyos.</p>
       {/if}
@@ -375,7 +377,7 @@
 </div>
 
 <style>
-  .discovery-page { max-width: 1100px; }
+  .discovery-page { max-width: 1400px; }
   .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
   .page-header h2 { margin: 0; }
   .muted { color: var(--pico-muted-color); }
@@ -383,6 +385,17 @@
   .err { color: var(--pico-del-color); }
   .small { padding: 0.25rem 0.6rem; font-size: 0.85rem; width: auto; }
   td input, td select { margin: 0; padding: 0.3rem 0.5rem; height: auto; }
+  .table-scroll { overflow-x: auto; }
+  .switches th, .switches td { padding: 0.5rem 0.35rem; }
+  .switches th { white-space: nowrap; }
+  .switches td input, .switches td select { font-size: 0.8rem; }
+  .switches td select { padding-right: 1.8rem; background-position: center right 0.4rem; }
+  .switches td:nth-child(1) { min-width: 10rem; }
+  .switches td:nth-child(2) { min-width: 8.2rem; }
+  .switches td:nth-child(3) { min-width: 8rem; }
+  .switches td:nth-child(4) { min-width: 15.5rem; }
+  .switches td:nth-child(5) { min-width: 12.5rem; }
+  .switches td input + input { margin-top: 0.3rem; }
   td ul { margin: 0.3rem 0 0; }
   .sort-bar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
   .sort-bar label, .sort-bar select, .sort-bar button { margin: 0; width: auto; }
