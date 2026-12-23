@@ -3,7 +3,9 @@ import socket
 
 from ..models import Device, VirtNode
 
-HOST_ORDER = {"proxmox": 0, "unraid": 1, "synology": 2, "docker": 3, "portainer": 4}
+HOST_ORDER = {"proxmox": 0, "unraid": 1, "synology": 2, "docker": 3, "arcane": 4, "portainer": 5}
+# Sources that read a Docker, which usually runs inside a machine of another source
+DOCKER_KINDS = ("docker", "arcane", "portainer")
 
 
 def resolve_ipv4(host: str | None) -> str | None:
@@ -57,6 +59,13 @@ def link_devices(nodes: list[VirtNode]) -> None:
             if len(same) == 1:
                 node.device, node.device_match = same[0], "name"
                 taken.add(same[0].id)
+    for node in nodes:  # containers with their own LAN address, from a source that gives no MAC (Arcane)
+        if node.device is None and node.kind == "docker" and not any(i.get("mac") for i in node.interfaces()):
+            found = next((by_ip[ip] for i in node.interfaces() for ip in i["ipv4"] if ip in by_ip), None)
+            # A device with more addresses is the host sharing its MAC (ipvlan), not the container
+            if found and found.id not in taken and len(found.ipv4()) == 1:
+                node.device, node.device_match = found, "ip"
+                taken.add(found.id)
     for node in nodes:
         # One alias for the LAN map and for this one: it lives in the device when there is one.
         if node.device and node.alias:
@@ -68,6 +77,15 @@ def _own_ips(node: VirtNode) -> set[str]:
     """What the source reports; only without that, the LAN device's, which may keep old ones."""
     ips = {ip for i in node.interfaces() for ip in i["ipv4"]}
     return ips or set(node.device.ipv4() if node.device else [])
+
+
+def _same_name(host: VirtNode, nodes: list[VirtNode], kinds: dict[int, str]) -> VirtNode | None:
+    """The machine called like this Docker host, when its address does not tell which one it
+    is (agents that connect outwards). None if there is more than one."""
+    names = {host.name.lower(), str(host.info.get("hostname") or "").lower()} - {""}
+    same = [n for n in nodes if n.kind != "docker" and kinds[n.source_id] not in DOCKER_KINDS
+            and names & {n.name.lower(), (n.effective_alias or "").lower()}]
+    return same[0] if len(same) == 1 else None
 
 
 def link_hosts(nodes: list[VirtNode], kinds: dict[int, str]) -> set[int]:
@@ -86,10 +104,12 @@ def link_hosts(nodes: list[VirtNode], kinds: dict[int, str]) -> set[int]:
     for host in hosts:
         host.parent_id = None
         owner = next((owners[ip] for ip in sorted(_own_ips(host)) if ip in owners), None)
+        if owner is None and kinds[host.source_id] in DOCKER_KINDS:
+            owner = _same_name(host, nodes, kinds)
         if owner is None or _is_ancestor(host, owner, by_id):
             for ip in _own_ips(host):
                 owners.setdefault(ip, host)
-        elif kinds[host.source_id] in ("docker", "portainer"):
+        elif kinds[host.source_id] in DOCKER_KINDS:
             merged_into[host.id] = owner
             hidden.add(host.id)
         else:

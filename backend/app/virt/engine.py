@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from ..models import db, VirtNode, VirtSource
 from ..routes.devices import add_address
-from . import docker, match, proxmox, synology, unraid
+from . import arcane, docker, match, proxmox, synology, unraid
 from .http import LoginRejected
 from .model import Snapshot
 
@@ -20,6 +20,7 @@ FETCHERS = {
     "unraid": unraid.fetch,
     "docker": docker.fetch_docker,
     "portainer": docker.fetch_portainer,
+    "arcane": arcane.fetch,
 }
 # A container that is recreated keeps its alias and icon if it comes back within this time.
 FORGET_AFTER = timedelta(days=30)

@@ -233,6 +233,53 @@ def test_portainer_and_docker_do_not_repeat_containers(app, serve):
     assert nodes(client)["grafana"]["parent_name"] == "otro"
 
 
+@pytest.mark.parametrize("route", ["agents", "environments"])  # Arcane 3, and 2 or earlier
+def test_arcane(app, serve, route):
+    from app.models import db, Device
+    from app.routes.devices import add_address
+    device = Device(mac_address="02:42:0a:00:00:63", role="host")
+    db.session.add(device)
+    add_address(device, "10.0.0.99", "arp")
+    db.session.commit()
+    many = [{"id": f"{i:064x}", "names": [f"/c{i}"], "image": "x", "state": "running", "status": "Up", "labels": {},
+             "ports": [{"ip": "0.0.0.0", "privatePort": 80, "publicPort": 8000 + i, "type": "tcp"}],
+             "hostConfig": {"networkMode": "br0"},
+             "networkSettings": {"networks": {"br0": {"ipAddress": "10.0.0.99" if i == 0 else ""}}}} for i in range(130)]
+    lists = {"0": many, "a": [container("grafana", "a" * 64)], "b": [container("loki", "b" * 64)]}
+
+    def arcane(method, path, headers, body):
+        if headers["X-API-Key"] != "arc_x":
+            return 401, {}
+        url = urllib.parse.urlsplit(path)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        if not url.path.startswith(f"/api/{route}"):
+            return 404, {}
+        parts = url.path.split("/")[3:]
+        if parts and parts[0] not in lists:
+            return 503, {}
+        items = lists[parts[0]] if parts else [
+            {"id": "0", "name": "Local", "apiUrl": "http://localhost:3552", "enabled": True, "status": "online"},
+            {"id": "a", "name": "agente", "apiUrl": "agent://agente", "enabled": True, "status": "online",
+             "agentHost": {"hostname": "x", "publicIp": "10.0.0.50:41234"}},
+            {"id": "b", "name": "nginx-oci", "apiUrl": "edge://b", "enabled": True, "status": "online"},
+            {"id": "c", "name": "caido", "apiUrl": "agent://c", "enabled": True, "status": "offline"},
+            {"id": "d", "name": "quitado", "apiUrl": "agent://d", "enabled": False, "status": "online"}]
+        start, limit = int(query["start"]), int(query["limit"])
+        return 200, {"success": True, "data": items[start:start + limit], "pagination": {"totalItems": len(items)}}
+
+    client = app.test_client()
+    add(client, url=serve(proxmox_handler(proxmox_routes())), **PVE)
+    _, result = add(client, kind="arcane", name="Arcane", url=serve(arcane), secret="arc_x")
+    assert result["last_ok"] and "caido" in result["last_message"], result
+    got = nodes(client)
+    assert sum(n.startswith("c") and n != "caido" for n in got) == 130  # every page
+    assert got["c5"]["parent_name"] == "homelab"  # Arcane's own Docker, by the address of Arcane
+    assert got["grafana"]["parent_name"] == "haos"  # by the address of the agent
+    assert got["loki"]["parent_name"] == "nginx-oci"  # by name
+    assert (got["c0"]["device_match"], got["c0"]["macs"]) == ("ip", ["02:42:0a:00:00:63"])
+    assert "quitado" not in got and got["caido"]["status"] == "unknown"
+
+
 def test_unraid(app, serve):
     from app.models import db, Device
     db.session.add(Device(mac_address="52:54:00:00:00:09", role="host", hostname="Windows11"))
