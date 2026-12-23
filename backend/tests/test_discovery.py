@@ -254,7 +254,7 @@ def test_devices_behind_switch_without_mac_table(app, monkeypatch):
         Setting.set("snmp_default_community", "public")
         Setting.set("rdns_enabled", "false")
         s1 = Device(mac_address=S1, role="switch", management_ip="10.0.0.2")
-        s2 = Device(mac_address=S2, role="switch", management_ip="10.0.0.3")
+        s2 = Device(mac_address=S2, role="switch", management_ip="10.0.0.3", web_driver="none")
         db.session.add_all([Device(mac_address=R, role="router"), s1, s2]); db.session.flush()
         tv = Device(mac_address=TV, role="host", parent_id=s1.id, parent_port="x", parent_source="manual",
                     parent_locked=True)
@@ -357,7 +357,7 @@ def test_cudy_mac_table_is_read_page_by_page(monkeypatch):
         def do_POST(self):  # noqa: N802
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or "null")
             calls.append((self.path, body))
-            logged_in = self.headers.get("X-CSRF-Token") == "tok" and self.headers.get("Cookie") == "token=tok"
+            logged_in = ("X-CSRF-Token", "tok") in self.headers.items() and self.headers.get("Cookie") == "token=tok"
             if self.path == "/login.cgi":
                 answer = [0, "tok"] if body == ["admin", "p%40ss"] else [85]
             elif not logged_in:

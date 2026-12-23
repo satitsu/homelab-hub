@@ -68,13 +68,14 @@ Las gamas "Plus" / "Easy Smart" a veces no tienen SNMP: mira el apartado siguien
 ## Switches sin SNMP
 
 **Tenda TEG2208D y TEG2210P, Cudy HS108ES1 (web):** en la tabla de switches pon el
-método en **Web Tenda** o **Web Cudy** y escribe el usuario y la contraseña de su web. En cada pasada la app
+método en **Web Tenda** o **Web Cudy (HS108ES1)** y escribe el usuario y la contraseña de su web. En cada pasada la app
 entra, lee la tabla MAC y cierra la sesión; no cambia nada en el switch. Si el switch
 rechaza la contraseña no se vuelve a intentar hasta que la guardes de nuevo, para no
 bloquear el acceso. Una actualización de firmware puede romper esta lectura. La
 contraseña viaja por HTTP sin cifrar, igual que cuando entras con el navegador.
 
-**Netgear GS308EP y otros sin tabla MAC:** márcalos como switch, sin más. Los equipos
+**Netgear GS308EP y otros sin tabla MAC:** márcalos como switch con el método
+**Sin tabla MAC**. Los equipos
 que compartan su puerto en el switch o router de arriba se cuelgan de él, sin número de
 puerto. Si en ese puerto hay dos switches sin tabla no se puede saber cuál es, y los
 equipos se quedan donde estaban: colócalos a mano.
