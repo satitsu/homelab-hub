@@ -9,7 +9,7 @@ import json
 
 from .base import db, BaseMixin
 
-SOURCE_KINDS = ["proxmox", "synology", "unraid", "docker", "portainer"]
+SOURCE_KINDS = ["proxmox", "synology", "unraid", "docker", "portainer", "arcane"]
 NODE_KINDS = ["host", "vm", "lxc", "oci", "docker"]
 
 

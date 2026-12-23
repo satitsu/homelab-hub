@@ -10,6 +10,7 @@ descubrimiento, justo después de la LAN, o con **Leer ahora**. Las fuentes se a
 | Unraid | Contenedores y VM (de las VM, solo nombre y estado) | Clave API con el rol VIEWER |
 | Synology | Contenedores y VM de Virtual Machine Manager | Cuenta administradora sin 2FA |
 | Docker | Contenedores de cualquier máquina | Un proxy de solo lectura del socket |
+| Arcane | Contenedores de su Docker y de todos sus agentes | Clave API |
 | Portainer | Contenedores de todos sus entornos Docker | Token de acceso |
 
 ## Proxmox
@@ -41,7 +42,7 @@ DSM no tiene tokens. **Panel de control → Usuario y grupo → Crear**: usuario
 `http://<IP-del-NAS>:5000` o `https://<IP-del-NAS>:5001`.
 
 La contraseña se guarda en la base de datos de Homelab Hub sin cifrar, igual que el resto de
-claves. Si prefieres no guardar una cuenta de administrador, añade el NAS como Docker o por Portainer.
+claves. Si prefieres no guardar una cuenta de administrador, añade el NAS como Docker o por Arcane.
 
 Si DSM rechaza la contraseña no se vuelve a intentar hasta que la guardes de nuevo o pulses
 **Leer ahora**, para que no bloquee la IP.
@@ -59,6 +60,15 @@ docker run -d --name docker-proxy --restart unless-stopped -p 2375:2375 \
 Y en Homelab Hub, tipo Docker con la URL `http://<IP>:2375`. Los contenedores se cuelgan solos de la VM o LXC que
 tenga esa IP. El proxy no permite cambiar nada, pero cualquiera de la LAN podrá leer por ese
 puerto los datos de los contenedores, incluidas sus variables de entorno.
+
+## Arcane
+
+**Sistema → Claves API → Crear clave de API** (en Arcane 2 o anterior, **Ajustes → Claves API**). Si pide permisos, basta con
+*List* en *Environments* y *List* en *Containers*. La URL es `http://<IP-de-Arcane>:3552`.
+
+Con una clave se leen el Docker donde corre Arcane y todos sus agentes. Cada agente se cuelga de la
+VM o LXC que tenga su IP o, si no coincide ninguna, la que se llame igual. Arcane no da la MAC de los
+contenedores: los que tienen IP propia en la LAN se emparejan por ella.
 
 ## Portainer
 

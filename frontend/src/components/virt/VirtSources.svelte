@@ -1,5 +1,5 @@
 <script>
-  // Where VMs and containers are read from: Proxmox, Synology, Unraid, Docker, Portainer.
+  // Where VMs and containers are read from: Proxmox, Synology, Unraid, Docker, Arcane, Portainer.
   import { onMount } from "svelte";
   import { get, post, put, del } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
@@ -28,7 +28,7 @@
         "Synology no tiene tokens: hace falta una cuenta. En DSM: Panel de control → Usuario y grupo → Crear. Nombre: homelab-hub.",
         "Grupo: administrators (Container Manager solo responde a administradores). En las carpetas compartidas marca «Sin acceso».",
         "No le actives la verificación en dos pasos.",
-        "Si no quieres guardar aquí una cuenta de administrador, añade el NAS como «Docker» o por Portainer: se ven los contenedores, pero no las VM.",
+        "Si no quieres guardar aquí una cuenta de administrador, añade el NAS como «Docker» o por Arcane: se ven los contenedores, pero no las VM.",
       ],
     },
     docker: {
@@ -37,7 +37,16 @@
         "Para los Docker que corren dentro de una VM o un LXC. En esa máquina arranca un proxy de solo lectura:",
         "docker run -d --name docker-proxy --restart unless-stopped -p 2375:2375 -e CONTAINERS=1 -e INFO=1 -v /var/run/docker.sock:/var/run/docker.sock:ro tecnativa/docker-socket-proxy",
         "Aquí pon la IP de la máquina con el puerto 2375. Los contenedores se cuelgan solos de su VM o LXC.",
-        "Ojo: cualquiera de tu LAN podrá leer por ese puerto los datos de los contenedores, incluidas sus variables de entorno. Si usas Portainer, es mejor opción.",
+        "Ojo: cualquiera de tu LAN podrá leer por ese puerto los datos de los contenedores, incluidas sus variables de entorno. Si gestionas ese Docker con Arcane, es mejor opción.",
+      ],
+    },
+    arcane: {
+      label: "Arcane", url: "http://IP-de-Arcane:3552", secret: "Clave API",
+      steps: [
+        "En Arcane: menú lateral → Sistema → Claves API → Crear clave de API. En Arcane 2 o anterior: Ajustes → Claves API.",
+        "Ponle un nombre (homelab-hub) y deja vacía la caducidad. Si te pide permisos, marca solo List en Environments y List en Containers. Copia la clave: solo se ve una vez.",
+        "Con una sola clave se leen el Docker de Arcane y todos sus agentes.",
+        "Cada agente se cuelga de la VM o LXC que tenga su IP o su mismo nombre: si alguno sale suelto, llámalo igual que la máquina.",
       ],
     },
     portainer: {

@@ -8,7 +8,7 @@ A self-hosted web application for managing and visualizing home lab infrastructu
 
 This fork adds automatic LAN discovery (devices identified by MAC, IPv4/IPv6 addresses, switch port topology) and a LAN map. See [docs/deploy-proxmox-lxc.md](docs/deploy-proxmox-lxc.md) to deploy it on Proxmox with host networking. API: `/api/devices` (`?q=` searches alias, hostname, MAC, IP and vendor) and `/api/devices/tree`.
 
-It also has a virtualization map with the VMs, LXC, OCI and Docker containers of Proxmox, Synology, Unraid, Docker hosts and Portainer. See [docs/virtualization.md](docs/virtualization.md). API: `/api/virt/nodes` and `/api/virt/tree`.
+It also has a virtualization map with the VMs, LXC, OCI and Docker containers of Proxmox, Synology, Unraid, Docker hosts, Arcane and Portainer. See [docs/virtualization.md](docs/virtualization.md). API: `/api/virt/nodes` and `/api/virt/tree`.
 
 ## Features
 
