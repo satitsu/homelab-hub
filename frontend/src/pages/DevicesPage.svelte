@@ -261,7 +261,7 @@
   .toolbar button { width: auto; margin: 0; padding: 0.4rem 0.8rem; }
   .toggle { display: flex; align-items: center; gap: 0.3rem; margin: 0; white-space: nowrap; }
   .toggle input { margin: 0; }
-  .count { font-size: 0.85rem; color: #64748b; margin: 0.4rem 0; }
+  .count { font-size: 0.85rem; color: var(--pico-muted-color, #64748b); margin: 0.4rem 0; }
   .body { flex: 1; display: flex; gap: 0.75rem; min-height: 0; }
   .table-wrap { flex: 1; overflow: auto; }
   table { font-size: 0.85rem; margin: 0; }
@@ -269,21 +269,21 @@
   th.sortable { cursor: pointer; user-select: none; }
   td { vertical-align: top; }
   tbody tr { cursor: pointer; }
-  tbody tr:hover td { background: rgba(37, 99, 235, 0.05); }
-  tr.selected td { background: rgba(37, 99, 235, 0.12); }
+  tbody tr:hover td { background: rgba(59, 130, 246, 0.12); }
+  tr.selected td { background: rgba(59, 130, 246, 0.25); }
   tr.offline td { opacity: 0.6; }
   .icon-cell { white-space: nowrap; width: 48px; }
-  .icon-cell img { vertical-align: middle; object-fit: contain; }
+  .icon-cell img { vertical-align: middle; object-fit: contain; box-sizing: content-box; padding: 2px; border-radius: 5px; background: var(--app-icon-background); }
   .state { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; margin-right: 4px; vertical-align: middle; }
   .state.on { background: #16a34a; }
   .name { font-weight: 600; }
-  .muted { color: #64748b; }
-  .warn { color: #b45309; }
-  .role { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 4px; background: #e0f2fe; color: #075985; font-size: 0.7rem; }
+  .muted { color: var(--pico-muted-color, #64748b); }
+  .warn { color: var(--app-warn-color); }
+  .role { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 4px; background: var(--app-badge-info-background); color: var(--app-badge-info-color); font-size: 0.7rem; }
   code { font-size: 0.8rem; white-space: nowrap; }
   code.v6 { white-space: normal; word-break: break-all; display: inline-block; min-width: 11rem; }
   .vendor { overflow-wrap: anywhere; min-width: 7rem; }
   .nowrap { white-space: nowrap; }
-  .empty { text-align: center; color: #64748b; padding: 2rem; }
-  :global(.devices-page mark) { background: #fde68a; padding: 0; }
+  .empty { text-align: center; color: var(--pico-muted-color, #64748b); padding: 2rem; }
+  :global(.devices-page mark) { background: #fde68a; color: #000; padding: 0; }
 </style>

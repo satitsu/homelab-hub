@@ -336,14 +336,14 @@
     direction: ltr;
     unicode-bidi: embed;
     text-align: left;
-    color: #ffffff;
+    color: var(--pico-color, #ffffff);
   }
   .richtext-editor :global(h1),
   .richtext-editor :global(h2),
   .richtext-editor :global(h3),
   .richtext-editor :global(p),
   .richtext-editor :global(li) {
-    color: #ffffff;
+    color: var(--pico-color, #ffffff);
   }
   .richtext-editor :global(h1) {
     font-size: 2rem;

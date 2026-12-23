@@ -84,7 +84,8 @@
   }
   .view-toggle button.active {
     background: var(--pico-primary-background, rgba(99, 102, 241, 0.2));
-    color: var(--pico-primary, #6366f1);
+    color: var(--pico-primary-inverse, #fff);
+    font-weight: 600;
   }
   .view-toggle button:hover:not(.active) {
     background: var(--pico-secondary-hover-background, #3e3e4e);

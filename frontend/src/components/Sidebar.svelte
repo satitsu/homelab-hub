@@ -158,8 +158,8 @@
     margin: 0;
     padding: 0.35rem 1rem;
     text-decoration: none;
-    color: var(--pico-muted-color, #aaa);
-    font-weight: 500;
+    color: var(--app-nav-color);
+    font-weight: var(--app-nav-weight);
     border-radius: 0;
     transition: background 0.15s;
     width: 100%;
@@ -169,8 +169,9 @@
     background: transparent;
   }
   .sidebar li a.active {
-    color: var(--pico-primary, #6366f1);
-    font-weight: 600;
+    color: var(--app-nav-active-color);
+    background: var(--app-nav-active-background);
+    font-weight: 700;
   }
   .icon {
     font-size: 1.1rem;
@@ -183,8 +184,8 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.35rem 1rem;
-    color: var(--pico-muted-color, #aaa);
-    font-weight: 500;
+    color: var(--app-nav-color);
+    font-weight: var(--app-nav-weight);
     cursor: pointer;
     width: 100%;
     box-sizing: border-box;
@@ -200,11 +201,11 @@
     margin: 0;
   }
   :global(nav.sidebar .section-header) {
-    color: var(--pico-muted-color, #aaa) !important;
+    color: var(--app-nav-color) !important;
     padding-left: 1rem;
   }
   :global(nav.sidebar .section-header.active) {
-    color: var(--pico-primary, #6366f1) !important;
+    color: var(--app-nav-active-color) !important;
   }
   .section-header:hover {
     background: transparent;
@@ -215,7 +216,7 @@
     background: transparent;
   }
   .section-header.active {
-    color: var(--pico-primary, #6366f1);
+    color: var(--app-nav-active-color);
     background: transparent !important;
   }
   .section-title {

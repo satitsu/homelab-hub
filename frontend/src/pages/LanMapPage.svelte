@@ -5,6 +5,7 @@
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { FONT_FAMILY } from "../lib/font.js";
+  import { mapColors, theme } from "../lib/theme.js";
   import { brandIcon, genericIcon, probeImage, UNPLACED_ICON } from "../lib/deviceIcons.js";
   import { resolveVirtIcon } from "../lib/virtIcons.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
@@ -77,7 +78,7 @@
     return { nodes, edges };
   }
 
-  const style = [
+  const mapStyle = (colors) => [
     {
       selector: "node",
       style: {
@@ -88,7 +89,7 @@
         "background-width": "70%",
         "background-height": "70%",
         "border-width": 2,
-        "border-color": "#94a3b8",
+        "border-color": colors.border,
         width: 34,
         height: 34,
         label: "data(label)",
@@ -96,14 +97,14 @@
         "text-wrap": "wrap",
         "text-valign": "bottom",
         "text-margin-y": 4,
-        color: "#334155",
-        "text-background-color": "#ffffff",
+        color: colors.label, "font-weight": colors.labelWeight,
+        "text-background-color": colors.labelBackground,
         "text-background-opacity": 0.85,
         "text-background-padding": 1,
         "min-zoomed-font-size": 7, // hide labels when zoomed far out (big speed-up with many devices)
       },
     },
-    { selector: "node[online = 1]", style: { "border-color": "#16a34a" } },
+    { selector: "node[online = 1]", style: { "border-color": colors.online } },
     { selector: "node[online = 0]", style: { opacity: 0.55, "border-style": "dashed" } },
     { selector: 'node[role = "router"]', style: { width: 64, height: 64, "border-width": 3, "font-size": 12, "font-weight": "bold" } },
     { selector: 'node[role = "switch"]', style: { width: 48, height: 48, shape: "round-rectangle", "font-size": 10, "font-weight": "bold" } },
@@ -111,15 +112,15 @@
     { selector: 'node[role = "group"]', style: { shape: "round-rectangle", "border-color": "#b45309", "border-style": "dashed", width: 44, height: 44 } },
     { selector: "node.match", style: { "border-color": "#f59e0b", "border-width": 4, "z-index": 10 } },
     { selector: "node.dim", style: { opacity: 0.15 } },
-    { selector: "node:selected", style: { "border-color": "#2563eb", "border-width": 4 } },
+    { selector: "node:selected", style: { "border-color": colors.selected, "border-width": 4 } },
     {
       selector: "edge",
-      style: { width: 1.5, "line-color": "#cbd5e1", "curve-style": "bezier", "target-arrow-shape": "none" },
+      style: { width: 1.5, "line-color": colors.edge, "curve-style": "bezier", "target-arrow-shape": "none" },
     },
     { selector: "edge[?manual]", style: { "line-style": "dashed" } },
     {
       selector: "edge.show-port",
-      style: { label: "data(port)", "font-size": 8, "font-family": FONT_FAMILY, color: "#64748b", "text-rotation": "autorotate", "text-background-color": "#fff", "text-background-opacity": 1 },
+      style: { label: "data(port)", "font-size": 8, "font-family": FONT_FAMILY, color: colors.portLabel, "text-rotation": "autorotate", "text-background-color": colors.labelBackground, "text-background-opacity": 1 },
     },
   ];
 
@@ -211,7 +212,7 @@
       if (!cy) {
         const big = elements.nodes.length > 120;
         cy = cytoscape({
-          container, elements, style, minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3,
+          container, elements, style: mapStyle(mapColors($theme)), minZoom: 0.1, maxZoom: 3, wheelSensitivity: 0.3,
           // Large networks: draw a cached bitmap while panning/zooming instead of every node.
           textureOnViewport: big, hideEdgesOnViewport: big, motionBlur: false, pixelRatio: 1,
         });
@@ -273,6 +274,8 @@
     await load();
     refreshTimer = setInterval(() => { if (!document.hidden) load({ keepView: true }); }, 120000);
   });
+  $: if (cy) cy.style(mapStyle(mapColors($theme)));
+
   onDestroy(() => {
     clearInterval(refreshTimer);
     cy?.destroy();
@@ -332,11 +335,11 @@
   .layout-switch button { border-radius: 0; background: transparent; color: var(--pico-primary); width: auto; border: 1px solid var(--pico-primary); }
   .layout-switch button:first-child { border-radius: 6px 0 0 6px; }
   .layout-switch button:last-child { border-radius: 0 6px 6px 0; }
-  .layout-switch button.active { background: var(--pico-primary); color: #fff; }
+  .layout-switch button.active { background: var(--pico-primary-background); color: #fff; }
   .body { flex: 1; display: flex; min-height: 0; gap: 0.75rem; }
-  .map { flex: 1; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: #f8fafc; }
-  .hint { position: absolute; top: 40%; width: 100%; text-align: center; color: #64748b; }
-  .legend { display: flex; gap: 1.2rem; font-size: 0.8rem; color: #64748b; padding-top: 0.4rem; flex-wrap: wrap; }
+  .map { flex: 1; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: var(--app-map-background); }
+  .hint { position: absolute; top: 40%; width: 100%; text-align: center; color: var(--pico-muted-color, #64748b); }
+  .legend { display: flex; gap: 1.2rem; font-size: 0.8rem; color: var(--pico-muted-color, #64748b); padding-top: 0.4rem; flex-wrap: wrap; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; border: 2px solid; }
   .dot.on { border-color: #16a34a; }
   .dot.off { border-color: #94a3b8; border-style: dashed; }

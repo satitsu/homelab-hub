@@ -99,7 +99,7 @@
   label {
     display: block;
     margin-bottom: 0.25rem;
-    color: #ccc;
+    color: var(--pico-color, #ccc);
     font-size: 0.9rem;
   }
   

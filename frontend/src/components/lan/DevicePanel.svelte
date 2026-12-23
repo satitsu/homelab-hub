@@ -212,18 +212,18 @@
   .panel { width: 340px; flex-shrink: 0; overflow-y: auto; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; padding: 0.8rem 1rem; background: var(--pico-background-color, #fff); font-size: 0.88rem; }
   header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.6rem; }
   header strong { font-size: 1.05rem; margin-right: 0.4rem; }
-  .close { width: auto; padding: 0 0.5rem; margin: 0; background: none; border: none; color: #64748b; font-size: 1.4rem; line-height: 1; }
-  .badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 4px; background: #e2e8f0; color: #475569; white-space: nowrap; }
-  .badge.on { background: #dcfce7; color: #166534; }
+  .close { width: auto; padding: 0 0.5rem; margin: 0; background: none; border: none; color: var(--pico-muted-color, #64748b); font-size: 1.4rem; line-height: 1; }
+  .badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 4px; background: var(--app-badge-background); color: var(--app-badge-color); white-space: nowrap; }
+  .badge.on { background: var(--app-badge-on-background); color: var(--app-badge-on-color); }
   dl { margin: 0; }
-  dt { font-weight: 600; color: #64748b; font-size: 0.75rem; text-transform: uppercase; margin-top: 0.6rem; }
+  dt { font-weight: 600; color: var(--pico-muted-color, #64748b); font-size: 0.75rem; text-transform: uppercase; margin-top: 0.6rem; }
   dd { margin: 0.1rem 0 0; }
   code { font-size: 0.8rem; }
   code.v6 { word-break: break-all; }
   .path { margin: 0; padding-left: 1.2rem; }
   .path li { margin: 0; }
-  .muted { color: #64748b; }
-  .warn { color: #b45309; }
+  .muted { color: var(--pico-muted-color, #64748b); }
+  .warn { color: var(--app-warn-color); }
   .notes { white-space: pre-wrap; }
   .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
   .actions button { width: auto; margin: 0; padding: 0.35rem 0.8rem; }
