@@ -10,6 +10,7 @@ from .misc import Misc
 from .map_layout import MapLayout, MapEdge, Relationship
 from .device import Device, DeviceAddress
 from .discovery import Setting, DiscoveryRun
+from .virt import VirtNode, VirtSource
 
 __all__ = [
     "db",
@@ -30,4 +31,6 @@ __all__ = [
     "DeviceAddress",
     "Setting",
     "DiscoveryRun",
+    "VirtNode",
+    "VirtSource",
 ]

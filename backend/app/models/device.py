@@ -6,7 +6,7 @@ physical topology (router <- switch <- device) through ``parent_id``.
 
 Fields that can come from more than one discovery source keep a ``*_source``
 column, so that a lower-priority source never overwrites a better value.
-Priority, highest first: manual > technitium > unifi > snmp > mdns/dns > arp.
+Priority, highest first: manual > technitium > unifi > virt > snmp > mdns/dns > arp.
 """
 import re
 from datetime import datetime, timezone
@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from .base import db, BaseMixin
 
 # Discovery sources, highest priority first.
-SOURCE_PRIORITY = ["manual", "technitium", "unifi", "snmp", "lldp", "mdns", "dns", "netbios", "ndp", "arp", "oui"]
+SOURCE_PRIORITY = ["manual", "technitium", "unifi", "virt", "snmp", "lldp", "mdns", "dns", "netbios", "ndp", "arp", "oui"]
 
 # Roles drive the shape of the LAN map.
 ROLES = ["router", "switch", "ap", "host"]

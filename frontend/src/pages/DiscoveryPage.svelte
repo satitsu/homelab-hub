@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { get, put, post } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
+  import VirtSources from "../components/virt/VirtSources.svelte";
   import AliasEditor from "../components/lan/AliasEditor.svelte";
 
   let settings = null;
@@ -189,7 +190,7 @@
 
 <div class="discovery-page">
   <header class="page-header">
-    <h2>Descubrimiento de la LAN</h2>
+    <h2>Descubrimiento</h2>
     <button on:click={runNow} disabled={status?.running} aria-busy={status?.running}>
       {status?.running ? "Escaneando…" : "Ejecutar ahora"}
     </button>
@@ -197,7 +198,7 @@
 
   {#if status}
     <article>
-      <header><strong>Última ejecución</strong></header>
+      <header><strong>Última ejecución en la LAN</strong></header>
       {#if status.last_run}
         <p>
           {fmt(status.last_run.started_at)} · estado <code>{status.last_run.status}</code> ·
@@ -232,6 +233,8 @@
       {/each}
     </article>
   {/if}
+
+  <VirtSources />
 
   {#if settings}
     <form on:submit|preventDefault={save}>

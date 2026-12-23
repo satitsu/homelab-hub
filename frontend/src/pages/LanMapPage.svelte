@@ -5,6 +5,7 @@
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { brandIcon, genericIcon, probeImage, UNPLACED_ICON } from "../lib/deviceIcons.js";
+  import { resolveVirtIcon } from "../lib/virtIcons.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
 
   cytoscape.use(dagre);
@@ -81,7 +82,7 @@
       style: {
         "background-color": "#ffffff",
         "background-image": "data(icon)",
-        "background-fit": "contain",
+        "background-fit": "none",
         "background-clip": "none",
         "background-width": "70%",
         "background-height": "70%",
@@ -185,9 +186,11 @@
   }
 
   async function applyBrandIcons() {
+    const byId = new Map(devices.map((d) => [String(d.id), d]));
     await Promise.all(
       cy.nodes().map(async (n) => {
-        const url = await probeImage(n.data("brand"));
+        const d = byId.get(n.id());
+        const url = d?.virt && !d.icon && d.role === "host" ? await resolveVirtIcon({ ...d.virt, alias: d.alias }) : await probeImage(n.data("brand"));
         if (url && cy) n.data("icon", url);
       })
     );

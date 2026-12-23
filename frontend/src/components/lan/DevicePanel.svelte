@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import { get, put, post, del } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
+  import { KIND_LABELS } from "../../lib/virtIcons.js";
   import AliasEditor from "./AliasEditor.svelte";
 
   export let device;
@@ -15,7 +16,7 @@
   let loadedId = null;
 
   const SOURCE_LABELS = {
-    manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", web: "la web del switch", lldp: "LLDP", fdb: "deducido",
+    manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", virt: "el hipervisor", web: "la web del switch", lldp: "LLDP", fdb: "deducido",
     arp: "ARP", ndp: "NDP", dns: "DNS", mdns: "mDNS",
   };
 
@@ -127,6 +128,10 @@
       <dt>Fabricante</dt><dd>{detail.vendor || "—"}</dd>
       {#if detail.device_type}<dt>Tipo</dt><dd>{detail.device_type}</dd>{/if}
       <dt>Rol</dt><dd>{detail.role}</dd>
+      {#if detail.virt}
+        <dt>Virtualización</dt>
+        <dd><a href={`#/virt?id=${detail.virt.id}`}>{KIND_LABELS[detail.virt.kind]}{#if detail.virt.vmid} {detail.virt.vmid}{/if}{#if detail.virt.parent_name} en {detail.virt.parent_name}{/if}</a></dd>
+      {/if}
 
       <dt>IPv4</dt>
       <dd>

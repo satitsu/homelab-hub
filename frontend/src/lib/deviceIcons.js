@@ -4,7 +4,7 @@
 // picker uses). Every device also has a generic fallback by role/type, drawn inline,
 // so the map works offline and when a brand has no logo.
 
-const DASHBOARD_ICONS = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
+export const DASHBOARD_ICONS = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
 
 // Vendor text (from the MAC OUI, UniFi or Technitium) -> dashboard-icons slug.
 // Order matters: the first pattern that matches wins.
@@ -46,7 +46,7 @@ const VENDOR_ICONS = [
 ];
 
 // Hostname hints for devices whose vendor says little (VMs, random MACs...).
-const HOSTNAME_ICONS = [
+export const HOSTNAME_ICONS = [
   [/proxmox|pve/i, "proxmox"],
   [/unraid/i, "unraid"],
   [/truenas/i, "truenas"],
@@ -60,7 +60,7 @@ const HOSTNAME_ICONS = [
   [/docker/i, "docker"],
 ];
 
-function svgData(body, color) {
+export function svgData(body, color) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
 }
@@ -109,22 +109,51 @@ export function brandIcon(device) {
   return null;
 }
 
+// The maps draw a logo without its own size (only a viewBox) small and in a corner, and
+// stretch the ones that are not square: make it a square with a size, inline.
+function withSize(svg) {
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+  if (root.nodeName !== "svg") return null;
+  const box = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const w = box[2] || parseFloat(root.getAttribute("width"));
+  const h = box[3] || parseFloat(root.getAttribute("height"));
+  if (!w || !h) return null;
+  const side = Math.max(w, h);
+  root.setAttribute("viewBox", `${(box[0] || 0) - (side - w) / 2} ${(box[1] || 0) - (side - h) / 2} ${side} ${side}`);
+  root.setAttribute("width", "128");
+  root.setAttribute("height", "128");
+  return "data:image/svg+xml;utf8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+}
+
+function loads(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(null), 5000);
+    img.onload = () => { clearTimeout(timer); resolve(url); };
+    img.onerror = () => { clearTimeout(timer); resolve(null); };
+    img.src = url;
+  });
+}
+
+async function resolveImage(url) {
+  if (url.startsWith(DASHBOARD_ICONS)) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      const sized = withSize(await res.text());
+      if (sized) return sized;
+    } catch {
+      return null;
+    }
+  }
+  return loads(url);
+}
+
 const imageCache = new Map();
 
-/** Resolve to the brand URL if it loads, otherwise null. Cached per URL. */
+/** Resolve to an image ready to draw, or null if the URL does not load. Cached per URL. */
 export function probeImage(url) {
   if (!url) return Promise.resolve(null);
-  if (!imageCache.has(url)) {
-    imageCache.set(
-      url,
-      new Promise((resolve) => {
-        const img = new Image();
-        const timer = setTimeout(() => resolve(null), 5000);
-        img.onload = () => { clearTimeout(timer); resolve(url); };
-        img.onerror = () => { clearTimeout(timer); resolve(null); };
-        img.src = url;
-      })
-    );
-  }
+  if (!imageCache.has(url)) imageCache.set(url, resolveImage(url));
   return imageCache.get(url);
 }

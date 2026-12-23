@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..models import db, Device, DiscoveryRun, Setting
 from ..routes.devices import add_address
+from ..virt import engine as virt_engine
 from . import enrich, local_scan, snmp, technitium, topology, unifi, webswitch
 from .observation import Observation, SourceResult
 
@@ -403,6 +404,13 @@ def start_background_thread(app, run_in_thread: bool = True) -> threading.Thread
                         run_discovery()
                 except Exception:
                     log.exception("discovery run failed")
+                    db.session.rollback()
+                try:
+                    # After the LAN: machines are matched with the devices just seen.
+                    if Setting.get_bool("discovery_enabled"):
+                        virt_engine.run()
+                except Exception:
+                    log.exception("virtualization run failed")
                     db.session.rollback()
                 finally:
                     db.session.remove()

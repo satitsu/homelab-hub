@@ -4,11 +4,14 @@
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { brandIcon, genericIcon, probeImage } from "../lib/deviceIcons.js";
+  import { KIND_LABELS, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
+  import VirtPanel from "../components/virt/VirtPanel.svelte";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
   import AliasEditor from "../components/lan/AliasEditor.svelte";
 
   let all = [];          // every device, for the panel's "hangs from" list
-  let rows = [];         // devices matching the search
+  let rows = [];         // devices matching the search, plus the VMs and containers that are not on the LAN by themselves
+  let virtNodes = [];    // every VM and container, for the panel
   let search = new URLSearchParams($querystring || "").get("q") || "";
   let onlyOnline = false;
   let role = "";
@@ -48,9 +51,20 @@
   };
 
   $: sorted = [...rows].sort((a, b) => sortDir * cmp(SORTERS[sortKey](a), SORTERS[sortKey](b)));
-  $: shown = sorted.filter((d) => (!onlyOnline || d.online) && (!role || d.role === role));
+  $: shown = sorted.filter((d) => (!onlyOnline || d.online) && (!role || d.role === role || d.virt?.kind === role));
   $: onlineCount = rows.filter((d) => d.online).length;
   $: selected = all.find((d) => d.id === selectedId) || null;
+  $: selectedVirt = virtNodes.find((n) => `v${n.id}` === selectedId) || null;
+
+  // A VM or container without its own device (stopped, or behind its host's IP), as a row of the table.
+  function virtRow(n) {
+    return {
+      id: `v${n.id}`, node: n, display_name: n.display_name, alias: n.alias, hostname: n.name, mac_address: n.macs[0] || "",
+      ipv4: n.ipv4, ipv6: n.ipv6.map((a) => a.address), addresses: n.ipv6.map((a) => ({ ...a, family: 6 })),
+      vendor: n.image || n.os_name || "", role: n.kind, parent_name: n.parent_name, online: n.status === "running",
+      last_seen: n.status === "running" ? n.last_seen : null, virt: n,
+    };
+  }
 
   function setSort(key) {
     if (sortKey === key) sortDir = -sortDir;
@@ -59,12 +73,20 @@
 
   async function load() {
     try {
-      const [res, everything] = await Promise.all([
+      const [res, everything, virt, allVirt] = await Promise.all([
         get(`/devices${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ""}`),
         search.trim() ? get("/devices") : null,
+        search.trim() ? get(`/virt/nodes?q=${encodeURIComponent(search.trim())}`) : null,
+        get("/virt/nodes"),
       ]);
-      rows = res.data;
       all = everything ? everything.data : res.data;
+      virtNodes = allVirt.data;
+      // A machine with a device is already one row: add the device when only its virtual side matched.
+      const found = (virt || allVirt).data;
+      const matched = new Set(res.data.map((d) => d.id));
+      const viaVirt = new Set(found.filter((n) => n.device_id && !matched.has(n.device_id)).map((n) => n.device_id));
+      const known = new Set(all.map((d) => d.id));
+      rows = [...res.data, ...all.filter((d) => viaVirt.has(d.id)), ...found.filter((n) => !known.has(n.device_id)).map(virtRow)];
       resolveIcons(rows);
     } catch (e) {
       addToast(e.message, "error");
@@ -76,6 +98,12 @@
   function resolveIcons(list) {
     for (const d of list) {
       if (icons[d.id]) continue;
+      if (d.node || (d.virt && !d.icon)) {
+        const node = d.node || { ...d.virt, alias: d.alias };
+        icons[d.id] = virtGenericIcon(node);
+        resolveVirtIcon(node).then((url) => { icons = { ...icons, [d.id]: url }; });
+        continue;
+      }
       icons[d.id] = genericIcon(d);
       probeImage(brandIcon(d)).then((url) => { if (url) icons = { ...icons, [d.id]: url }; });
     }
@@ -148,6 +176,10 @@
       <option value="switch">Switches</option>
       <option value="ap">Puntos de acceso</option>
       <option value="host">Equipos</option>
+      <option value="vm">Máquinas virtuales</option>
+      <option value="lxc">LXC</option>
+      <option value="oci">OCI</option>
+      <option value="docker">Docker</option>
     </select>
     <label class="toggle"><input type="checkbox" bind:checked={onlyOnline} /> Solo en línea</label>
     <button class="secondary" on:click={exportCsv} disabled={!shown.length}>Exportar CSV</button>
@@ -181,9 +213,9 @@
                 <img src={icons[d.id]} alt="" width="22" height="22" />
               </td>
               <td>
-                <div class="name"><AliasEditor device={d} html={highlight(d.display_name)} on:saved={load} /></div>
+                <div class="name"><AliasEditor device={d.node ? { ...d, id: d.node.id } : d} endpoint={d.node ? "/virt/nodes" : "/devices"} html={highlight(d.display_name)} on:saved={load} /></div>
                 {#if d.alias && d.hostname}<small class="muted">{@html highlight(d.hostname)}</small>{/if}
-                {#if d.role !== "host"}<small class="role">{ROLE_LABELS[d.role] || d.role}</small>{/if}
+                {#if d.virt && (d.node || d.virt.kind !== "host")}<small class="role">{KIND_LABELS[d.virt.kind]}</small>{:else if d.role !== "host"}<small class="role">{ROLE_LABELS[d.role] || d.role}</small>{/if}
               </td>
               <td>
                 {#each d.ipv4 || [] as ip}<div><code>{@html highlight(ip)}</code></div>{:else}<span class="muted">—</span>{/each}
@@ -192,11 +224,11 @@
                 {#if v6}<code class="v6">{@html highlight(v6.address)}</code>{#if v6.more > 0} <small class="muted">+{v6.more}</small>{/if}
                 {:else}<span class="muted">—</span>{/if}
               </td>
-              <td><code>{@html highlight(d.mac_address)}</code></td>
-              <td>{d.vendor || ""}</td>
+              <td>{#if d.mac_address}<code>{@html highlight(d.mac_address)}</code>{:else}<span class="muted">—</span>{/if}</td>
+              <td class="vendor">{d.vendor || ""}</td>
               <td>
                 {#if d.parent_name}{d.parent_name}{#if d.parent_port} <small class="muted">· {d.parent_port}</small>{/if}
-                {:else if d.role === "router"}<span class="muted">—</span>
+                {:else if d.role === "router" || d.node}<span class="muted">—</span>
                 {:else}<span class="warn">sin ubicar</span>{/if}
               </td>
               <td class="nowrap">{fmtAgo(d.last_seen)}</td>
@@ -211,6 +243,11 @@
     </div>
     {#if selected}
       <DevicePanel device={selected} devices={all} on:close={() => (selectedId = null)} on:saved={load} />
+    {:else if selectedVirt}
+      <VirtPanel node={selectedVirt} nodes={virtNodes} on:close={() => (selectedId = null)} on:select={(e) => {
+        const target = virtNodes.find((n) => n.id === e.detail);
+        selectedId = target?.device_id && all.some((d) => d.id === target.device_id) ? target.device_id : `v${e.detail}`;
+      }} on:saved={load} />
     {/if}
   </div>
 </div>
@@ -244,7 +281,8 @@
   .warn { color: #b45309; }
   .role { display: inline-block; margin-left: 0.3rem; padding: 0 0.3rem; border-radius: 4px; background: #e0f2fe; color: #075985; font-size: 0.7rem; }
   code { font-size: 0.8rem; white-space: nowrap; }
-  code.v6 { white-space: normal; word-break: break-all; }
+  code.v6 { white-space: normal; word-break: break-all; display: inline-block; min-width: 11rem; }
+  .vendor { overflow-wrap: anywhere; min-width: 7rem; }
   .nowrap { white-space: nowrap; }
   .empty { text-align: center; color: #64748b; padding: 2rem; }
   :global(.devices-page mark) { background: #fde68a; padding: 0; }

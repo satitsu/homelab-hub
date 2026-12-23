@@ -6,6 +6,7 @@
   import { addToast } from "../../lib/stores.js";
 
   export let device;
+  export let endpoint = "/devices"; // where the alias is saved
   export let html = null; // optional pre-rendered (highlighted) name
 
   const dispatch = createEventDispatcher();
@@ -28,7 +29,7 @@
     if (alias === (device.alias || null)) { editing = false; return; }
     saving = true;
     try {
-      await put(`/devices/${device.id}`, { alias });
+      await put(`${endpoint}/${device.id}`, { alias });
       device = { ...device, alias, display_name: alias || device.hostname || device.mac_address };
       addToast(alias ? `Alias guardado: ${alias}` : "Alias quitado", "success");
       dispatch("saved", device);
