@@ -81,4 +81,6 @@ puerto. Si en ese puerto hay dos switches sin tabla no se puede saber cuál es, 
 equipos se quedan donde estaban: colócalos a mano.
 
 Después, en **Descubrimiento → Switches y router**, marca tus switches (por IP, MAC o
-nombre) si no se detectan solos. Los equipos UniFi se marcan automáticamente.
+nombre) si no se detectan solos. Los equipos UniFi se marcan automáticamente. Con el lápiz
+les pones un alias (el mismo que se ve en el mapa y en Equipos), y la tabla se ordena por
+nombre, IP o MAC.
