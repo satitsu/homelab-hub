@@ -386,11 +386,11 @@
   .small { padding: 0.25rem 0.6rem; font-size: 0.85rem; width: auto; }
   td input, td select { margin: 0; padding: 0.3rem 0.5rem; height: auto; }
   .table-scroll { overflow-x: auto; }
-  .switches th, .switches td { padding: 0.5rem 0.4rem; }
+  .switches th, .switches td { padding: 0.5rem 0.35rem; }
   .switches th { white-space: nowrap; }
   .switches td input, .switches td select { font-size: 0.8rem; }
   .switches td select { padding-right: 1.8rem; background-position: center right 0.4rem; }
-  .switches td:nth-child(1) { min-width: 11rem; }
+  .switches td:nth-child(1) { min-width: 10rem; }
   .switches td:nth-child(2) { min-width: 8.2rem; }
   .switches td:nth-child(3) { min-width: 8rem; }
   .switches td:nth-child(4) { min-width: 15.5rem; }
