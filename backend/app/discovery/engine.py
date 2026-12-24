@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from ..models import db, AccessPoint, Device, DiscoveryRun, Setting
-from ..routes.devices import add_address, devices_by_ip
+from ..routes.devices import add_address, devices_by_ip, remove_device
 from ..virt import engine as virt_engine
 from . import enrich, local_scan, openwrt, snmp, technitium, topology, unifi, webswitch
 from .observation import Observation, SourceResult
@@ -261,6 +261,32 @@ def place_wifi_clients(clients: dict[str, tuple[str, openwrt.Client]], now: date
     return unknown
 
 
+def _is_customised(d: Device) -> bool:
+    """The user put something of their own in it."""
+    return bool(d.alias or d.icon or d.notes or d.parent_locked or d.hardware_id or d.vm_id
+                or "manual" in (d.hostname_source, d.device_type_source, d.parent_source)
+                or any(a.source == "manual" for a in d.addresses))
+
+
+def forget_old_devices(now: datetime, present: set[str]) -> int:
+    """Delete plain devices not seen for the days in the settings. Never the network gear,
+    anything customised, nor a MAC that some source still knows (``present``): it would
+    come back in the next run. Returns how many were deleted."""
+    days = Setting.get_int("forget_after_days", 30)
+    if days <= 0:
+        return 0
+    cutoff = now - timedelta(days=days)
+    old = []
+    for d in Device.query.filter_by(role="host").all():
+        seen = _as_utc(d.last_seen or d.first_seen)
+        if (seen is not None and seen < cutoff and d.mac_address not in present
+                and d.parent_port != SAME_MACHINE and not d.children and not _is_customised(d)):
+            old.append(d)
+    for d in old:
+        remove_device(d)
+    return len(old)
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -473,6 +499,15 @@ def _run() -> DiscoveryRun:
         last = _as_utc(d.last_seen)
         if d.online and (last is None or last < cutoff):
             d.online = False
+
+    # Not when nothing answered: then it is the scan that fails, not the devices that left.
+    if online_ids:
+        present = {obs.mac for obs in observations} | set(wifi_clients)
+        for t in tables:
+            present.update(*t.ports.values())
+        forgotten = forget_old_devices(now, present)
+        if forgotten:
+            sources["forgotten"] = {"ok": True, "count": forgotten}
 
     run.finished_at = _now()
     run.devices_seen = len(online_ids)

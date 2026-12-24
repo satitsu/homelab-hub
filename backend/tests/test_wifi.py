@@ -284,3 +284,36 @@ def test_migration_keeps_the_access_points_already_configured(tmp_path):
     assert db.execute("SELECT web_driver, web_password FROM devices").fetchall() == [(None, None)]
     assert db.execute("SELECT key FROM settings").fetchall() == [("openwrt_password",)]
     db.close()
+
+
+def test_devices_not_seen_for_a_month_are_forgotten(app, lan):
+    from datetime import datetime, timedelta, timezone
+    from app.models import Device, Setting, db
+    lan["aps"] = {"10.0.0.21": ApResult(), "10.0.0.22": ApResult()}
+    lan["run"]()
+    ago = lambda days: datetime.now(timezone.utc) - timedelta(days=days)
+    sw = Device.query.filter_by(mac_address=SW).one()
+    mac = "02:00:00:00:00:{:02x}".format
+    db.session.add_all([
+        Device(mac_address=mac(1), last_seen=ago(31)),                      # the only one to go
+        Device(mac_address=mac(2), last_seen=ago(29)),
+        Device(mac_address=mac(3), last_seen=ago(90), alias="Portátil viejo"),
+        Device(mac_address=mac(4), last_seen=ago(90), parent_id=sw.id, parent_source="manual", parent_locked=True),
+        Device(mac_address=mac(5), last_seen=ago(90), role="ap"),
+        Device(mac_address=mac(6), last_seen=ago(90), notes="en el trastero"),
+        Device(mac_address=mac(7), last_seen=ago(90)),                      # still has a DHCP lease
+    ])
+    db.session.commit()
+    lease = Observation(mac=mac(7), source="technitium")
+    known = lambda: {i for i in range(1, 8) if Device.query.filter_by(mac_address=mac(i)).first()}
+
+    lan["unifi"] = SourceResult("unifi", observations=[lease])              # nobody online: the scan is broken
+    lan["run"]()
+    assert known() == {1, 2, 3, 4, 5, 6, 7}
+    lan["unifi"] = SourceResult("unifi", observations=[lease, Observation(mac=R, source="unifi", online=True)])
+    Setting.set("forget_after_days", "0")
+    lan["run"]()
+    assert known() == {1, 2, 3, 4, 5, 6, 7}
+    Setting.set("forget_after_days", "30")
+    lan["run"]()
+    assert known() == {2, 3, 4, 5, 6, 7}

@@ -236,20 +236,21 @@ def delete_device(device_id):
     if not engine._run_lock.acquire(blocking=False):
         return jsonify(error="Hay un escaneo en marcha. Prueba de nuevo cuando termine."), 409
     try:
-        return _delete(device)
+        remove_device(device)
+        db.session.commit()
+        return jsonify(message="Deleted")
     finally:
         engine._run_lock.release()
 
 
-def _delete(device: Device):
+def remove_device(device: Device) -> None:
+    """Delete a device and what points at it. The caller commits."""
     # SQLite can give this id to the next new device: leave nothing pointing at it.
     VirtNode.query.filter_by(device_id=device.id).update({"device_id": None, "device_match": None})
     for child in list(device.children):
         child.parent_id = child.parent_port = child.parent_source = None
         child.parent_locked = False
     db.session.delete(device)
-    db.session.commit()
-    return jsonify(message="Deleted")
 
 
 @bp.route("/<int:device_id>/addresses", methods=["POST"])

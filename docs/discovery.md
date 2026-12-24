@@ -17,6 +17,15 @@ Homelab Hub combina varias fuentes en cada pasada (cada 10 minutos por defecto, 
 Para la topología (de quién cuelga cada equipo) gana la fuente más concreta:
 manual > punto de acceso Wi-Fi > LLDP > SNMP o web del switch > UniFi > deducido. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
 
+## Equipos que dejan de verse
+
+A los 30 minutos sin verse, un equipo pasa a «desconectado». A los 30 días se borra solo.
+Los dos plazos se cambian en **Descubrimiento → General**; con 0 días no se borra nunca.
+No se borran solos el router, los switches, los APs, los equipos que hayas personalizado
+(alias, icono, notas, tipo, IP a mano o colocados a mano) ni los que alguna fuente siga
+conociendo, por ejemplo por una concesión DHCP. A mano se puede borrar cualquiera con el botón
+**Eliminar** de su ficha.
+
 ## Technitium: crear un token
 
 1. Entra en la consola web de Technitium (`http://10.10.9.1:5380`).

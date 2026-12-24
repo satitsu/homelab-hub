@@ -25,6 +25,7 @@
     snmp: "Switches (SNMP o web)",
     wifi: "Wi-Fi (APs OpenWRT)",
     dns: "DNS inverso",
+    forgotten: "Borrados por llevar demasiado sin verse",
   };
 
   async function load() {
@@ -101,6 +102,7 @@
         ndp_enabled: settings.ndp_enabled,
         rdns_enabled: settings.rdns_enabled,
         offline_after_minutes: settings.offline_after_minutes,
+        forget_after_days: settings.forget_after_days,
         technitium_url: settings.technitium_url,
         unifi_url: settings.unifi_url,
         unifi_site: settings.unifi_site,
@@ -264,7 +266,10 @@
             <input type="number" min="1" bind:value={settings.interval_minutes} /></label>
           <label>Marcar como desconectado tras (min)
             <input type="number" min="1" bind:value={settings.offline_after_minutes} /></label>
+          <label>Borrar los no vistos en (días, 0 = nunca)
+            <input type="number" min="0" required bind:value={settings.forget_after_days} /></label>
         </div>
+        <small class="muted">Nunca se borran solos el router, los switches, los APs ni los equipos que hayas personalizado (alias, icono, notas o colocados a mano).</small>
       </article>
 
       <article>

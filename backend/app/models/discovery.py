@@ -25,6 +25,7 @@ SETTINGS_SCHEMA = {
     "openwrt_user": {"default": "root"},
     "openwrt_password": {"default": "", "secret": True},
     "offline_after_minutes": {"default": "30"},
+    "forget_after_days": {"default": "30"},   # devices not seen for this long are deleted; 0 = never
 }
 
 
