@@ -1,6 +1,7 @@
 // Icons for the virtualization map: the operating system's logo for VMs and LXC, the
 // application's for containers. Same logo set as deviceIcons.js, with a drawn fallback.
-import { DASHBOARD_ICONS, HOSTNAME_ICONS, probeImage, svgData } from "./deviceIcons.js";
+import { HOSTNAME_ICONS, brandIcon, chosenIconUrl, genericIcon, logoUrl, ownIcon, probeImage } from "./deviceIcons.js";
+import { svgData } from "./svg.js";
 
 const OS_ICONS = {
   debian: "debian-linux", ubuntu: "ubuntu-linux", alpine: "alpine-linux", arch: "arch-linux", archlinux: "arch-linux",
@@ -32,8 +33,6 @@ GENERIC.oci = GENERIC.lxc;
 
 export const virtGenericIcon = (node) => GENERIC[node.kind] || GENERIC.vm;
 
-const slugUrl = (slug) => `${DASHBOARD_ICONS}/${slug}.svg`;
-
 /** Slugs worth trying for a container: from its image, then from its name. */
 function appSlugs(node) {
   const out = [];
@@ -54,21 +53,21 @@ function appSlugs(node) {
 /** Logo URLs to try, best first. An icon chosen by the user always wins. */
 export function virtIconCandidates(node) {
   const own = (node.icon || "").trim();
-  if (own) return [/^(https?:|data:)/.test(own) ? own : slugUrl(own)];
+  if (own) return [chosenIconUrl(own)];
   const out = [];
   if (node.kind === "docker" || node.kind === "oci") {
     if (/^https?:/.test(node.icon_url || "")) out.push(node.icon_url);
-    out.push(...appSlugs(node).map(slugUrl));
+    out.push(...appSlugs(node).map(logoUrl));
   }
   const known = OS_ICONS[node.os];
-  if (known) out.push(slugUrl(known));
+  if (known) out.push(logoUrl(known));
   else if (node.kind !== "docker") {
     // Only "Linux" is known (VM without guest agent): its name may tell more
     const hint = HOSTNAME_ICONS.find(([re]) => re.test(`${node.alias || ""} ${node.name}`));
-    if (hint) out.push(slugUrl(hint[1]));
-    if (node.kind !== "host") out.push(...appSlugs(node).map(slugUrl));
+    if (hint) out.push(logoUrl(hint[1]));
+    if (node.kind !== "host") out.push(...appSlugs(node).map(logoUrl));
   }
-  if (node.kind === "docker") out.push(slugUrl("docker"));
+  if (node.kind === "docker") out.push(logoUrl("docker"));
   return out;
 }
 
@@ -79,4 +78,10 @@ export async function resolveVirtIcon(node) {
     if (ok) return ok;
   }
   return virtGenericIcon(node);
+}
+
+/** The icon of a LAN device: a virtual machine or container takes the one of its system or application. */
+export async function resolveDeviceIcon(device) {
+  if (device.virt && device.role === "host" && !ownIcon(device)) return resolveVirtIcon({ ...device.virt, alias: device.alias });
+  return (await probeImage(brandIcon(device))) || genericIcon(device);
 }

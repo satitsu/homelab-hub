@@ -3,8 +3,8 @@
   import { querystring, replace } from "svelte-spa-router";
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
-  import { brandIcon, genericIcon, probeImage } from "../lib/deviceIcons.js";
-  import { KIND_LABELS, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
+  import { genericIcon } from "../lib/deviceIcons.js";
+  import { KIND_LABELS, resolveDeviceIcon, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
   import VirtPanel from "../components/virt/VirtPanel.svelte";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
   import AliasEditor from "../components/lan/AliasEditor.svelte";
@@ -20,6 +20,7 @@
   let selectedId = null;
   let loading = true;
   let icons = {};
+  const iconFrom = {};
   let debounce;
   let refreshTimer;
 
@@ -97,15 +98,14 @@
 
   function resolveIcons(list) {
     for (const d of list) {
-      if (icons[d.id]) continue;
-      if (d.node || (d.virt && !d.icon)) {
-        const node = d.node || { ...d.virt, alias: d.alias };
-        icons[d.id] = virtGenericIcon(node);
-        resolveVirtIcon(node).then((url) => { icons = { ...icons, [d.id]: url }; });
-        continue;
-      }
-      icons[d.id] = genericIcon(d);
-      probeImage(brandIcon(d)).then((url) => { if (url) icons = { ...icons, [d.id]: url }; });
+      // What the icon depends on: look for it again only when that changes
+      const from = JSON.stringify([d.icon, d.role, d.device_type, d.alias, d.hostname, d.vendor, d.virt && [d.virt.icon, d.virt.os, d.virt.image, d.virt.name]]);
+      if (iconFrom[d.id] === from) continue;
+      iconFrom[d.id] = from;
+      icons[d.id] ||= d.node ? virtGenericIcon(d.node) : genericIcon(d);
+      (d.node ? resolveVirtIcon(d.node) : resolveDeviceIcon(d)).then((url) => {
+        if (iconFrom[d.id] === from) icons = { ...icons, [d.id]: url };
+      });
     }
     icons = icons;
   }

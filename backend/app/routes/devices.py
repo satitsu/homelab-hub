@@ -19,13 +19,13 @@ from sqlalchemy import func, or_
 
 from ..discovery.webswitch import DRIVERS, NO_TABLE
 from ..models import db, Device, DeviceAddress, VirtNode
-from ..models.device import ROLES, normalize_mac
+from ..models.device import ROLES, clean_icon, normalize_mac
 from .virt import virt_by_device
 
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
 # Fields the user may edit directly. Fields with a *_source column are stored as "manual".
-_PLAIN_FIELDS = {"alias", "icon", "role", "notes", "management_ip", "snmp_community", "snmp_version",
+_PLAIN_FIELDS = {"alias", "role", "notes", "management_ip", "snmp_community", "snmp_version",
                  "snmp_v3_user", "snmp_v3_auth_pass", "snmp_v3_priv_pass", "snmp_v3_auth_proto", "snmp_v3_priv_proto",
                  "web_driver", "web_user", "web_password",
                  "hardware_id", "vm_id", "parent_port"}
@@ -68,6 +68,13 @@ def add_address(device: Device, value: str, source: str) -> DeviceAddress:
     return item
 
 
+def set_device_icon(device: Device, icon: str | None) -> None:
+    """A machine has one icon in every page. Its virtual side keeps a copy, so a container
+    recreated with another MAC (another device) does not lose it."""
+    device.icon = icon
+    VirtNode.query.filter_by(device_id=device.id).update({"icon": icon})
+
+
 def _apply_user_edit(device: Device, data: dict) -> None:
     for key in _PLAIN_FIELDS & data.keys():
         value = data[key]
@@ -82,6 +89,8 @@ def _apply_user_edit(device: Device, data: dict) -> None:
                 continue  # not sent = keep the stored password
             value = value or None  # "" clears it
         setattr(device, key, value)
+    if "icon" in data:
+        set_device_icon(device, clean_icon(data["icon"]))
     if {"web_driver", "web_user", "web_password"} & data.keys():
         device.web_login_error = None  # saved again: allow another login attempt
     for key in _SOURCED_FIELDS & data.keys():

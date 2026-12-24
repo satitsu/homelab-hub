@@ -78,6 +78,10 @@ entornos Docker. Un contenedor que también llegue por otra fuente solo sale una
 
 ## Iconos y nombres
 
-Las VM y los LXC llevan el logo de su sistema; los contenedores, el de su aplicación. En la ficha
-se cambia el icono con un nombre de [dashboard-icons](https://dashboardicons.com) (`plex`,
-`debian-linux`). El alias es el mismo aquí, en el mapa de la LAN y en Equipos.
+Las VM y los LXC llevan el logo de su sistema; los contenedores, el de su aplicación.
+
+Para cambiar el icono de cualquier equipo, pincha en él y luego en el icono de su ficha. Se puede
+elegir un logo de [dashboard-icons](https://dashboardicons.com), un dibujo genérico (cámara,
+bombilla, portátil…), subir una imagen o pegar su dirección. **Volver al automático** quita el elegido.
+
+El icono y el alias son los mismos aquí, en el mapa de la LAN y en Equipos.
