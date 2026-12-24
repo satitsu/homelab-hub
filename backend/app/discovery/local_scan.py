@@ -53,6 +53,31 @@ def _neighbours(family: str) -> list[dict]:
         return []
 
 
+def _is_stale(neighbour: dict) -> bool:
+    """The kernel remembers it, but has not heard from it lately."""
+    return "STALE" in (neighbour.get("state") or [])
+
+
+def answering_ipv6(targets) -> set[tuple[str, str]]:
+    """Which of these (IPv6, MAC) answer a ping right now, from that MAC."""
+    targets = list(targets)
+
+    def answers(target) -> bool:
+        try:
+            return subprocess.run(["ping", "-6", "-c", "1", "-W", "1", target[0]],
+                                  capture_output=True, timeout=3).returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+
+    if not targets:
+        return set()
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        alive = [t for t, ok in zip(targets, pool.map(answers, targets)) if ok]
+    owner = {n.get("dst"): normalize_mac(n.get("lladdr")) for n in _neighbours("-6")} if alive else {}
+    # Without a neighbour entry it was reached through the router: trust the answer.
+    return {(ip, mac) for ip, mac in alive if (owner.get(ip) or mac) == mac}
+
+
 def scan(subnets: list[str], interface: str = "", arp: bool = True, ndp: bool = True) -> SourceResult:
     result = SourceResult("arp")
     if not arp and not ndp:
@@ -87,15 +112,21 @@ def scan(subnets: list[str], interface: str = "", arp: bool = True, ndp: bool = 
             elif net.num_addresses <= MAX_SWEEP_HOSTS:
                 with ThreadPoolExecutor(max_workers=64) as pool:
                     list(pool.map(_ping, [str(h) for h in net.hosts()]))
+        answered = {mac for mac, obs in by_mac.items() if obs.ipv4}
         nets = [ipaddress.ip_network(c, strict=False) for c in subnets]
-        for n in _neighbours("-4"):
+        # Stale entries last, and only for who has not answered: they may be its old address.
+        for n in sorted(_neighbours("-4"), key=_is_stale):
             mac = normalize_mac(n.get("lladdr"))
             state = n.get("state") or []
             if not mac or "FAILED" in state or "INCOMPLETE" in state:
                 continue
+            if _is_stale(n) and mac in answered:
+                continue
             ip = ipaddress.ip_address(n["dst"])
             if any(ip in net for net in nets) and n["dst"] not in obs_for(mac).ipv4:
                 obs_for(mac).ipv4.append(n["dst"])
+                if not _is_stale(n):
+                    answered.add(mac)
 
     if ndp and interface:
         _run(["ping", "-6", "-c", "2", "-w", "3", f"ff02::1%{interface}"], 6)

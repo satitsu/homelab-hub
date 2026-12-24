@@ -26,6 +26,20 @@ No se borran solos el router, los switches, los APs, los equipos que hayas perso
 conociendo, por ejemplo por una concesión DHCP. A mano se puede borrar cualquiera con el botón
 **Eliminar** de su ficha.
 
+## IPs antiguas
+
+Cuando un equipo cambia de IP (v4 o v6), la anterior pasa a «IPs antiguas» en su ficha, con la
+última vez que se vio. Ocurre cuando lleva 30 minutos sin verse (el mismo plazo que para
+«desconectado») y, mientras, el equipo ya usa otra del mismo tipo u otro equipo se ha quedado
+con ella. Un equipo apagado conserva su última IP.
+
+Tener varias IPs a la vez es normal, sobre todo en IPv6: todas las que se siguen viendo cuentan
+como activas. A las IPv6 que ninguna fuente menciona se les pregunta con un ping antes de retirarlas.
+
+Se guardan las 3 IPv4 y las 3 IPv6 antiguas más recientes de cada equipo; el número se cambia en
+**Descubrimiento → General** (0 = ninguna). El mapa, el listado y el CSV solo muestran las
+activas; el buscador de **Equipos** encuentra también por las antiguas. Las IPs puestas a mano no se retiran.
+
 ## Technitium: crear un token
 
 1. Entra en la consola web de Technitium (`http://10.10.9.1:5380`).

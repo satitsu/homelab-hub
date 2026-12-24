@@ -55,15 +55,22 @@ def devices_by_ip() -> dict[str, Device]:
     return result
 
 
-def add_address(device: Device, value: str, source: str) -> DeviceAddress:
-    """Attach an address to a device, or refresh it if it is already there."""
+def add_address(device: Device, value: str, source: str, live: bool = True) -> DeviceAddress:
+    """Attach an address to a device, or refresh it if it is already there. ``live`` = the
+    device is using it now; a DHCP lease, for example, can outlive the address."""
     family, addr, scope = _parse_ip(value)
     now = datetime.now(timezone.utc)
     for existing in device.addresses:
         if existing.address == addr:
-            existing.last_seen = now
+            if live:
+                existing.last_seen, existing.current = now, True
+            if source == "manual":
+                existing.source = source
             return existing
-    item = DeviceAddress(family=family, address=addr, scope=scope, source=source, last_seen=now)
+    # Not live and there is already another one: only believed once the device is seen on it.
+    current = live or not any(a.family == family and a.current for a in device.addresses)
+    item = DeviceAddress(family=family, address=addr, scope=scope, source=source,
+                         last_seen=now if current else None, current=current)
     device.addresses.append(item)
     return item
 
