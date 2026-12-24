@@ -102,6 +102,7 @@
         ndp_enabled: settings.ndp_enabled,
         rdns_enabled: settings.rdns_enabled,
         offline_after_minutes: settings.offline_after_minutes,
+        old_addresses_kept: settings.old_addresses_kept,
         forget_after_days: settings.forget_after_days,
         technitium_url: settings.technitium_url,
         unifi_url: settings.unifi_url,
@@ -266,6 +267,8 @@
             <input type="number" min="1" bind:value={settings.interval_minutes} /></label>
           <label>Marcar como desconectado tras (min)
             <input type="number" min="1" bind:value={settings.offline_after_minutes} /></label>
+          <label>IPs antiguas que se guardan por equipo
+            <input type="number" min="0" required bind:value={settings.old_addresses_kept} /></label>
           <label>Borrar los no vistos en (días, 0 = nunca)
             <input type="number" min="0" required bind:value={settings.forget_after_days} /></label>
         </div>

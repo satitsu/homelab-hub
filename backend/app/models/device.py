@@ -126,10 +126,11 @@ class Device(BaseMixin, db.Model):
         return self.alias or self.hostname or self.mac_address
 
     def ipv4(self) -> list[str]:
-        return [a.address for a in self.addresses if a.family == 4]
+        """IPv4 in use. The ones it had before are only in ``addresses``."""
+        return [a.address for a in self.addresses if a.family == 4 and a.current]
 
     def ipv6(self) -> list[str]:
-        return [a.address for a in self.addresses if a.family == 6]
+        return [a.address for a in self.addresses if a.family == 6 and a.current]
 
     def set_field(self, field: str, value, source: str) -> bool:
         """Set ``field`` from ``source`` unless a better source already set it.
@@ -173,6 +174,8 @@ class DeviceAddress(BaseMixin, db.Model):
     source = db.Column(db.Text)                      # arp, ndp, technitium, unifi, manual...
     first_seen = db.Column(db.DateTime, default=_now)
     last_seen = db.Column(db.DateTime)
+    # False = an old address: the device has moved to another one (see engine.retire_addresses)
+    current = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
 
     __table_args__ = (
         db.UniqueConstraint("device_id", "address", name="uq_device_address"),

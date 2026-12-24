@@ -125,8 +125,10 @@
     return { "link-local": "enlace local", ula: "ULA", global: "global" }[scope] || "";
   }
 
-  $: v4 = (detail?.addresses || []).filter((a) => a.family === 4);
-  $: v6 = (detail?.addresses || []).filter((a) => a.family === 6)
+  $: v4 = (detail?.addresses || []).filter((a) => a.current && a.family === 4);
+  $: old = (detail?.addresses || []).filter((a) => !a.current)
+    .sort((a, b) => a.family - b.family || (b.last_seen || "").localeCompare(a.last_seen || ""));
+  $: v6 = (detail?.addresses || []).filter((a) => a.current && a.family === 6)
     .sort((a, b) => ["global", "ula", "link-local"].indexOf(a.scope) - ["global", "ula", "link-local"].indexOf(b.scope));
 </script>
 
@@ -162,6 +164,12 @@
       <dd>
         {#each v6 as a}<div><code class="v6">{a.address}</code> <small>{scopeLabel(a.scope)}</small></div>{:else}—{/each}
       </dd>
+      {#if old.length}
+        <dt>IPs antiguas</dt>
+        <dd class="old">
+          {#each old as a}<div><code class="v6">{a.address}</code> <small>{a.last_seen ? `hasta ${fmt(a.last_seen)}` : "sin confirmar"}</small></div>{/each}
+        </dd>
+      {/if}
 
       <dt>Conectado a</dt>
       <dd>
@@ -254,6 +262,8 @@
   dd { margin: 0.1rem 0 0; }
   code { font-size: 0.8rem; }
   code.v6 { word-break: break-all; }
+  .old { color: var(--pico-muted-color, #64748b); }
+  .old code { color: inherit; }
   .path { margin: 0; padding-left: 1.2rem; }
   .path li { margin: 0; }
   .muted { color: var(--pico-muted-color, #64748b); }

@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from ..models import db, AccessPoint, Device, DiscoveryRun, Setting
+from ..models import db, AccessPoint, Device, DeviceAddress, DiscoveryRun, Setting
 from ..routes.devices import add_address, devices_by_ip, remove_device
 from ..virt import engine as virt_engine
 from . import enrich, local_scan, openwrt, snmp, technitium, topology, unifi, webswitch
@@ -287,6 +287,54 @@ def forget_old_devices(now: datetime, present: set[str]) -> int:
     return len(old)
 
 
+def confirm_ipv6(started: datetime) -> None:
+    """Ask the IPv6 addresses that no source mentioned in this run whether they still answer:
+    UniFi only lists the last few of each client, and a quiet one is not an old one."""
+    silent = {}
+    for d in Device.query.filter_by(online=True).all():
+        for a in d.addresses:
+            if (a.family == 6 and a.scope != "link-local" and a.source != "manual"
+                    and (a.last_seen is None or _as_utc(a.last_seen) < started)):
+                silent[a.id] = (a.address, d.mac_address)
+    db.session.commit()  # don't hold the database while they answer
+    alive = local_scan.answering_ipv6(silent.values())
+    ids = [i for i, target in silent.items() if target in alive]
+    for a in DeviceAddress.query.filter(DeviceAddress.id.in_(ids)).all():
+        a.last_seen, a.current = _now(), True
+
+
+def retire_addresses() -> None:
+    """Mark as old the addresses a device no longer uses, and forget the oldest of them.
+
+    An address is old when it has not been seen for a while and, meanwhile, the device has been
+    seen on another one of the same kind, or another device has taken it. A device that is
+    just switched off keeps its last one. Addresses typed by the user are never touched."""
+    grace = timedelta(minutes=max(1, Setting.get_int("offline_after_minutes", 30)))
+    keep = max(0, Setting.get_int("old_addresses_kept", 3))
+    never = datetime.min.replace(tzinfo=timezone.utc)
+
+    def seen(a: DeviceAddress) -> datetime:
+        return _as_utc(a.last_seen) or never
+
+    devices = Device.query.all()
+    last_use: dict[str, datetime] = {}
+    for d in devices:
+        for a in d.addresses:
+            if a.scope != "link-local":     # those can repeat, e.g. fe80::1
+                last_use[a.address] = max(last_use.get(a.address, never), seen(a))
+    for d in devices:
+        newest: dict[tuple, datetime] = {}
+        for a in d.addresses:
+            newest[a.family, a.scope] = max(newest.get((a.family, a.scope), never), seen(a))
+        for a in d.addresses:
+            latest = max(newest[a.family, a.scope], last_use.get(a.address, never))
+            a.current = a.source == "manual" or latest - seen(a) <= grace
+        for family in (4, 6):
+            old = sorted((a for a in d.addresses if a.family == family and not a.current), key=seen, reverse=True)
+            for a in old[keep:]:
+                d.addresses.remove(a)       # delete-orphan
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -301,10 +349,10 @@ def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int
             devices[obs.mac] = device
             new += 1
         for ip in obs.ipv4:
-            add_address(device, ip, obs.source)
+            add_address(device, ip, obs.source, obs.online)
         for ip in obs.ipv6:
             try:
-                add_address(device, ip, obs.source)
+                add_address(device, ip, obs.source, obs.online)
             except ValueError:
                 pass
         device.set_field("hostname", enrich.clean_hostname(obs.hostname) or enrich.clean_hostname(obs.name, short=False), obs.source)
@@ -499,6 +547,10 @@ def _run() -> DiscoveryRun:
         last = _as_utc(d.last_seen)
         if d.online and (last is None or last < cutoff):
             d.online = False
+
+    if Setting.get_bool("ndp_enabled"):
+        confirm_ipv6(now)
+    retire_addresses()
 
     # Not when nothing answered: then it is the scan that fails, not the devices that left.
     if online_ids:

@@ -129,9 +129,15 @@
   }
 
   function bestIpv6(d) {
-    const list = d.addresses?.filter((a) => a.family === 6) || [];
+    const list = d.addresses?.filter((a) => a.family === 6 && a.current !== false) || [];
     const pick = list.find((a) => a.scope === "global") || list.find((a) => a.scope === "ula") || list[0];
     return pick ? { address: pick.address, more: list.length - 1 } : null;
+  }
+
+  // The search also finds a device by an address it had before: show which one.
+  function oldMatches(d) {
+    const q = search.trim().toLowerCase();
+    return q ? d.addresses?.filter((a) => a.current === false && a.address.includes(q)) || [] : [];
   }
 
   function exportCsv() {
@@ -207,6 +213,7 @@
         <tbody>
           {#each shown as d (d.id)}
             {@const v6 = bestIpv6(d)}
+            {@const old = oldMatches(d)}
             <tr class:selected={d.id === selectedId} class:offline={!d.online} on:click={() => (selectedId = d.id)}>
               <td class="icon-cell">
                 <span class="state" class:on={d.online} title={d.online ? "En línea" : "Desconectado"}></span>
@@ -219,10 +226,12 @@
               </td>
               <td>
                 {#each d.ipv4 || [] as ip}<div><code>{@html highlight(ip)}</code></div>{:else}<span class="muted">—</span>{/each}
+                {#each old.filter((a) => a.family === 4) as a}<div class="muted"><small>antes</small> <code>{@html highlight(a.address)}</code></div>{/each}
               </td>
               <td>
                 {#if v6}<code class="v6">{@html highlight(v6.address)}</code>{#if v6.more > 0} <small class="muted">+{v6.more}</small>{/if}
                 {:else}<span class="muted">—</span>{/if}
+                {#each old.filter((a) => a.family === 6) as a}<div class="muted"><small>antes</small> <code class="v6">{@html highlight(a.address)}</code></div>{/each}
               </td>
               <td>{#if d.mac_address}<code>{@html highlight(d.mac_address)}</code>{:else}<span class="muted">—</span>{/if}</td>
               <td class="vendor">{d.vendor || ""}</td>
