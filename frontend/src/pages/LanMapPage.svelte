@@ -5,6 +5,7 @@
   import { get } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { FONT_FAMILY } from "../lib/font.js";
+  import { followSidebar } from "../lib/sidebar.js";
   import { mapColors, theme } from "../lib/theme.js";
   import { genericIcon, UNPLACED_ICON } from "../lib/deviceIcons.js";
   import { resolveDeviceIcon } from "../lib/virtIcons.js";
@@ -278,6 +279,7 @@
   });
   $: if (cy) cy.style(mapStyle(mapColors($theme)));
 
+  onDestroy(followSidebar(() => cy));
   onDestroy(() => {
     clearInterval(refreshTimer);
     cy?.destroy();
@@ -340,7 +342,7 @@
   .layout-switch button:last-child { border-radius: 0 6px 6px 0; }
   .layout-switch button.active { background: var(--pico-primary-background); color: #fff; }
   .body { flex: 1; display: flex; min-height: 0; gap: 0.75rem; }
-  .map { flex: 1; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: var(--app-map-background); }
+  .map { flex: 1; min-width: 0; position: relative; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; background: var(--app-map-background); }
   .hint { position: absolute; top: 40%; width: 100%; text-align: center; color: var(--pico-muted-color, #64748b); }
   .legend { display: flex; gap: 1.2rem; font-size: 0.8rem; color: var(--pico-muted-color, #64748b); padding-top: 0.4rem; flex-wrap: wrap; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; border: 2px solid; }

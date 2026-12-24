@@ -6,6 +6,7 @@
   import { get, post } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
   import { FONT_FAMILY } from "../lib/font.js";
+  import { followSidebar } from "../lib/sidebar.js";
   import { mapColors, theme } from "../lib/theme.js";
   import { KIND_LABELS, resolveVirtIcon, virtGenericIcon } from "../lib/virtIcons.js";
   import { clusterPositions } from "../lib/virtLayout.js";
@@ -213,6 +214,7 @@
   });
   $: if (cy) cy.style(mapStyle(mapColors($theme)));
 
+  onDestroy(followSidebar(() => cy));
   onDestroy(() => {
     clearInterval(refreshTimer);
     cy?.destroy();

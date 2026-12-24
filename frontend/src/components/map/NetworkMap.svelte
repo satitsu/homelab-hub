@@ -5,6 +5,7 @@
   import { get, put } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
   import { FONT_FAMILY } from "../../lib/font.js";
+  import { followSidebar } from "../../lib/sidebar.js";
 
   cytoscape.use(dagre);
 
@@ -242,6 +243,7 @@
     });
   }
 
+  onDestroy(followSidebar(() => cy));
   onDestroy(() => {
     if (cy) cy.destroy();
     clearTimeout(saveTimeout);
