@@ -3,6 +3,7 @@
   import { get, put, post, del } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
   import { KIND_LABELS } from "../../lib/virtIcons.js";
+  import { isWifiPort, signalLabel } from "../../lib/wifi.js";
   import AliasEditor from "./AliasEditor.svelte";
 
   export let device;
@@ -17,6 +18,7 @@
 
   const SOURCE_LABELS = {
     manual: "manual", technitium: "Technitium", unifi: "UniFi", snmp: "SNMP", virt: "el hipervisor", web: "la web del switch", lldp: "LLDP", fdb: "deducido",
+    wifi: "el punto de acceso", "wifi-last": "el último punto de acceso en que se vio",
     arp: "ARP", ndp: "NDP", dns: "DNS", mdns: "mDNS",
   };
 
@@ -147,7 +149,7 @@
         {#if detail.uplink_path.length}
           <ol class="path">
             {#each detail.uplink_path as hop}
-              <li>{hop.display_name}{#if hop.port} <small>puerto {hop.port}</small>{/if}</li>
+              <li>{hop.display_name}{#if hop.port} <small>{isWifiPort(hop.port) ? "Wi-Fi" : "puerto"} {hop.port}</small>{/if}</li>
             {/each}
           </ol>
           <small class="muted">
@@ -159,6 +161,7 @@
           <span class="warn">Sin ubicar</span>
         {/if}
       </dd>
+      {#if detail.wifi_signal != null}<dt>Señal Wi-Fi</dt><dd>{detail.wifi_signal} dBm <small>({signalLabel(detail.wifi_signal)})</small></dd>{/if}
       {#if detail.children.length}
         <dt>Cuelgan de él</dt><dd>{detail.children.length} equipos</dd>
       {/if}

@@ -10,14 +10,19 @@ from datetime import datetime, timedelta, timezone
 from ..models import db, Device, DiscoveryRun, Setting
 from ..routes.devices import add_address
 from ..virt import engine as virt_engine
-from . import enrich, local_scan, snmp, technitium, topology, unifi, webswitch
+from . import enrich, local_scan, openwrt, snmp, technitium, topology, unifi, webswitch
 from .observation import Observation, SourceResult
 
 log = logging.getLogger("homelab_hub.discovery")
 
 # For the uplink, the most specific source wins: a switch port beats "behind the gateway".
+# "wifi" is the access point itself saying who is connected to it right now.
 # "web" (MAC table read from the switch's web page) is worth the same as "snmp".
-PARENT_PRIORITY = ["manual", "lldp", "snmp", "unifi", "fdb"]
+PARENT_PRIORITY = ["manual", "wifi", "lldp", "snmp", "unifi", "fdb"]
+
+# Placement of a device that left the access point: kept until any source knows better.
+WIFI_LAST = "wifi-last"
+STALE_MS = 60_000
 
 _run_lock = threading.Lock()
 
@@ -185,6 +190,96 @@ def hang_from_opaque_switches(readable_macs: set[str]) -> int:
     return moved
 
 
+def find_openwrt_aps() -> tuple[dict[str, Device], dict[str, str]]:
+    """The access points listed in the settings, as {MAC: device}, and {address: problem}."""
+    aps: dict[str, Device] = {}
+    problems: dict[str, str] = {}
+    try:
+        hosts = openwrt.parse_hosts(Setting.get("openwrt_aps"))
+    except ValueError as exc:
+        hosts, problems = [], {"lista": str(exc)}
+    by_ip: dict[str, Device] = {}
+    if hosts:
+        for d in Device.query.order_by(Device.last_seen).all():   # same address twice: last seen wins
+            for ip in d.ipv4():
+                by_ip[ip] = d
+    for host in hosts:
+        ap = by_ip.get(host)
+        if ap is None:
+            problems[host] = "no se ha visto ningún equipo con esta IP"
+            continue
+        if ap.role == "host":
+            ap.role = "ap"
+        ap.web_driver = openwrt.DRIVER
+        ap.management_ip = host
+        aps[ap.mac_address] = ap
+    for ap in Device.query.filter_by(web_driver=openwrt.DRIVER).all():
+        if ap.mac_address not in aps:      # taken off the list
+            ap.web_driver = ap.web_login_error = None
+    return aps, problems
+
+
+def read_openwrt_aps() -> tuple[dict[str, openwrt.ApResult], dict]:
+    """Ask every access point for its Wi-Fi clients. Returns ({AP MAC: result}, summary)."""
+    aps, problems = find_openwrt_aps()
+    status = {host: {"ok": False, "error": error} for host, error in problems.items()}
+    default_user, default_password = Setting.get("openwrt_user") or "root", Setting.get("openwrt_password")
+    targets = []
+    for mac, ap in aps.items():
+        # An AP with its own password uses its own user too.
+        user = (ap.web_user or default_user) if ap.web_password else default_user
+        password = ap.web_password or default_password
+        error = None
+        if not password:
+            error = "falta la contraseña"
+        elif ap.web_login_error:
+            error = f"{ap.web_login_error}. No se reintenta hasta que vuelvas a guardar el acceso"
+        if error:
+            status[ap.management_ip] = {"ok": False, "error": error, "name": ap.display_name}
+        else:
+            targets.append((mac, ap.management_ip, user, password))
+    names = {mac: (ap.management_ip, ap.display_name) for mac, ap in aps.items()}
+    db.session.commit()      # don't hold the database while the access points answer
+    results = openwrt.poll_all(targets)
+    for mac, res in results.items():
+        host, name = names[mac]
+        status[host] = {"ok": res.ok, "error": res.error, "name": name, "clients": len({c.mac for c in res.clients})}
+        if res.rejected:
+            aps[mac].web_login_error = res.error
+    db.session.commit()
+    return results, {"ok": all(s["ok"] for s in status.values()), "skipped": not status, "aps": status}
+
+
+def release_wifi_clients(results: dict[str, openwrt.ApResult], unifi_ok: bool) -> None:
+    """Devices placed by an access point that no longer lists them: keep them there (a phone
+    that is away), but let any other source move them (a laptop now on a cable)."""
+    listed = {c.mac for res in results.values() for c in res.clients}
+    current = {d.id for d in Device.query.filter_by(web_driver=openwrt.DRIVER).all()}
+    read = {d.id for d in Device.query.filter(Device.mac_address.in_([m for m, r in results.items() if r.ok])).all()}
+    for d in Device.query.filter_by(parent_source="wifi").all():
+        # The others were placed by UniFi, which places them again right after this.
+        # If their access point just failed to answer, wait.
+        answered = d.parent_id in read if d.parent_id in current else unifi_ok
+        if d.mac_address not in listed and answered:
+            d.parent_source = WIFI_LAST
+
+
+def place_wifi_clients(clients: dict[str, tuple[str, openwrt.Client]], now: datetime) -> dict[str, int]:
+    """Hang every Wi-Fi client {MAC: (AP MAC, client)} from its access point. MACs that nothing else has seen are
+    left out (e.g. the per-band addresses of a Wi-Fi 7 device, which are not its LAN MAC).
+    Returns {AP MAC: how many were left out}."""
+    devices = {d.mac_address: d for d in Device.query.all()}
+    unknown: dict[str, int] = {}
+    for mac, (ap_mac, client) in clients.items():
+        device = devices.get(mac)
+        if device is None:
+            unknown[ap_mac] = unknown.get(ap_mac, 0) + 1
+            continue
+        _set_parent(device, devices.get(ap_mac), client.port(), "wifi")
+        device.last_seen, device.online = now, True
+    return unknown
+
+
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
     """Apply observations to Device rows. Returns (ids seen online, number of new devices)."""
     devices = {d.mac_address: d for d in Device.query.all()}
@@ -219,7 +314,7 @@ def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int
             pending_parents.append((device, obs))
     db.session.flush()
     for device, obs in pending_parents:
-        _set_parent(device, devices.get(obs.parent_mac), obs.parent_port, obs.source)
+        _set_parent(device, devices.get(obs.parent_mac), obs.parent_port, "wifi" if obs.wifi else obs.source)
     online_ids = {d.id for d in devices.values() if d.online and _as_utc(d.last_seen) == now}
     return online_ids, new
 
@@ -250,6 +345,14 @@ def _run() -> DiscoveryRun:
               [s.strip() for s in Setting.get("scan_subnets").split(",") if s.strip()],
               Setting.get("scan_interface"), Setting.get_bool("arp_enabled"), Setting.get_bool("ndp_enabled")),
     ]
+    # Before anything is placed: whoever left its access point can then be moved by the rest.
+    wifi, sources["wifi"] = read_openwrt_aps()
+    unifi_result = next(r for r in results if r.name == "unifi")
+    release_wifi_clients(wifi, unifi_result.ok)
+    # A device that went to a UniFi AP can stay listed for a while in the one it left.
+    on_unifi = {obs.mac for obs in unifi_result.observations if obs.wifi}
+    wifi_clients = {mac: (ap, c) for mac, (ap, c) in openwrt.nearest(wifi).items()
+                    if not (mac in on_unifi and c.inactive > STALE_MS)}
     observations: list[Observation] = []
     for res in results:
         sources[res.name] = res.summary()
@@ -280,7 +383,7 @@ def _run() -> DiscoveryRun:
     tables, snmp_status, web_macs = [], {}, set()
     for sw in switches:
         host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
-        if sw.web_driver:
+        if sw.web_driver and sw.web_driver != openwrt.DRIVER:
             table, snmp_status[sw.display_name] = _poll_web(sw, host)
             if table:
                 tables.append(table)
@@ -344,11 +447,20 @@ def _run() -> DiscoveryRun:
         if root is not None:
             for mac in topology.above_switches(tables, routers, placed):
                 device = by_mac.get(mac)
-                if device is None or device.parent_locked or device.role != "host" or device.id == root.id:
+                if device is None or device.parent_locked or device.role not in ("host", "ap") or device.id == root.id:
                     continue
                 if device.parent_id is None or device.parent_source in ("snmp", "web", "fdb"):
                     if device.parent_id != root.id:
                         device.parent_id, device.parent_port, device.parent_source = root.id, None, "fdb"
+
+    db.session.flush()
+    for ap_mac, count in place_wifi_clients(wifi_clients, now).items():
+        ap = Device.query.filter_by(mac_address=ap_mac).one()
+        sources["wifi"]["aps"][ap.management_ip]["unknown"] = count
+    signals = {obs.mac: obs.wifi_signal for obs in observations if obs.wifi_signal is not None}
+    signals.update({mac: c.signal for mac, (_, c) in wifi_clients.items()})
+    for d in Device.query.all():
+        d.wifi_signal = signals.get(d.mac_address)
 
     db.session.flush()
     hang_from_opaque_switches({t.mac for t in tables if t.ports})

@@ -14,6 +14,8 @@ class Observation:
     role: str | None = None            # router | switch | ap
     parent_mac: str | None = None      # device it is plugged into, if the source knows
     parent_port: str | None = None
+    wifi: bool = False                 # connected by Wi-Fi: parent_mac is its access point
+    wifi_signal: int | None = None     # dBm
     online: bool = False               # the source saw it on the wire right now
     name: str | None = None            # display name from the source (e.g. a UniFi device name)
 

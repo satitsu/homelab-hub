@@ -4,6 +4,7 @@
   import { addToast } from "../lib/stores.js";
   import VirtSources from "../components/virt/VirtSources.svelte";
   import AliasEditor from "../components/lan/AliasEditor.svelte";
+  import WifiAps from "../components/lan/WifiAps.svelte";
 
   let settings = null;
   let secrets = { technitium_token: "", unifi_api_key: "", snmp_v3_defaults: "" };
@@ -12,6 +13,7 @@
   let newSwitchQuery = "";
   let saving = false;
   let timer;
+  let wifiResults = {};
 
   // Switches without SNMP whose MAC table is read from their web interface.
   const WEB_METHODS = { tenda: "Web Tenda", cudy: "Web Cudy HS108ES1", cudy_gs: "Web Cudy GS1024E/GS108ES2", none: "Sin tabla MAC" };
@@ -21,6 +23,7 @@
     unifi: "UniFi",
     arp: "Escaneo ARP / NDP",
     snmp: "Switches (SNMP o web)",
+    wifi: "Wi-Fi (APs OpenWRT)",
     dns: "DNS inverso",
   };
 
@@ -30,7 +33,11 @@
   }
 
   async function loadStatus() {
+    const previous = status?.last_run?.id, wasRunning = status?.last_run?.status === "running";
     status = (await get("/discovery/status")).data;
+    // Only when a run ends: this is polled every few seconds.
+    const run = status.last_run;
+    if (run && run.status !== "running" && (run.id !== previous || wasRunning)) wifiResults = run.log.wifi?.aps || {};
   }
 
   async function loadSwitches() {
@@ -213,6 +220,13 @@
                   {#if s.skipped}<span class="muted">sin configurar</span>
                   {:else if s.ok}<span class="ok">OK</span>{#if s.count !== undefined} · {s.count}{/if}
                   {:else}<span class="err">Error</span> {s.error || ""}{/if}
+                  {#if s.aps}
+                    <ul>
+                      {#each Object.entries(s.aps) as [ip, r]}
+                        <li>{r.name || ip}: {r.ok ? `${r.clients} clientes` : r.error}</li>
+                      {/each}
+                    </ul>
+                  {/if}
                   {#if s.switches}
                     <ul>
                       {#each Object.entries(s.switches) as [sw, r]}
@@ -320,6 +334,8 @@
 
       <button type="submit" aria-busy={saving} disabled={saving}>Guardar ajustes</button>
     </form>
+
+    <WifiAps {settings} results={wifiResults} />
 
     <article>
       <header><strong>Switches y router</strong> <small>los que tengan SNMP o acceso web darán la topología</small></header>

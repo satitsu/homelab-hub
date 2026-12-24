@@ -8,6 +8,7 @@
   import { mapColors, theme } from "../lib/theme.js";
   import { brandIcon, genericIcon, probeImage, UNPLACED_ICON } from "../lib/deviceIcons.js";
   import { resolveVirtIcon } from "../lib/virtIcons.js";
+  import { isWifiPort } from "../lib/wifi.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
 
   cytoscape.use(dagre);
@@ -69,7 +70,7 @@
       if (parent == null) continue;
       if (parent !== UNPLACED_ID && !present.has(String(parent))) continue;
       edges.push({
-        data: { id: `e${d.id}`, source: String(parent), target: String(d.id), port: d.parent_port || "", manual: d.parent_locked ? 1 : 0 },
+        data: { id: `e${d.id}`, source: String(parent), target: String(d.id), port: d.parent_port || "", manual: d.parent_locked ? 1 : 0, wifi: isWifiPort(d.parent_port) ? 1 : 0 },
       });
     }
     if (tree.unplaced.length) {
@@ -117,6 +118,7 @@
       selector: "edge",
       style: { width: 1.5, "line-color": colors.edge, "curve-style": "bezier", "target-arrow-shape": "none" },
     },
+    { selector: "edge[?wifi]", style: { "line-style": "dotted", width: 2, "line-color": colors.wifi } },
     { selector: "edge[?manual]", style: { "line-style": "dashed" } },
     {
       selector: "edge.show-port",
@@ -318,6 +320,7 @@
   <div class="legend">
     <span><i class="dot on"></i>En línea</span>
     <span><i class="dot off"></i>Desconectado</span>
+    <span><i class="dots" style="border-color: {mapColors($theme).wifi}"></i>Por Wi-Fi</span>
     <span><i class="dash"></i>Colocado a mano</span>
     {#if unplacedCount}<span>{unplacedCount} sin ubicar: pínchalos y elige de qué switch cuelgan</span>{/if}
   </div>
@@ -343,5 +346,6 @@
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; border: 2px solid; }
   .dot.on { border-color: #16a34a; }
   .dot.off { border-color: #94a3b8; border-style: dashed; }
+  .dots { display: inline-block; width: 18px; border-top: 3px dotted; margin-right: 4px; vertical-align: middle; }
   .dash { display: inline-block; width: 18px; border-top: 2px dashed #94a3b8; margin-right: 4px; vertical-align: middle; }
 </style>
