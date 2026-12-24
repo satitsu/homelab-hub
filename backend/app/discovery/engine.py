@@ -7,8 +7,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from ..models import db, Device, DiscoveryRun, Setting
-from ..routes.devices import add_address
+from ..models import db, AccessPoint, Device, DiscoveryRun, Setting
+from ..routes.devices import add_address, devices_by_ip, remove_device
 from ..virt import engine as virt_engine
 from . import enrich, local_scan, openwrt, snmp, technitium, topology, unifi, webswitch
 from .observation import Observation, SourceResult
@@ -190,62 +190,42 @@ def hang_from_opaque_switches(readable_macs: set[str]) -> int:
     return moved
 
 
-def find_openwrt_aps() -> tuple[dict[str, Device], dict[str, str]]:
-    """The access points listed in the settings, as {MAC: device}, and {address: problem}."""
-    aps: dict[str, Device] = {}
-    problems: dict[str, str] = {}
-    try:
-        hosts = openwrt.parse_hosts(Setting.get("openwrt_aps"))
-    except ValueError as exc:
-        hosts, problems = [], {"lista": str(exc)}
-    by_ip: dict[str, Device] = {}
-    if hosts:
-        for d in Device.query.order_by(Device.last_seen).all():   # same address twice: last seen wins
-            for ip in d.ipv4():
-                by_ip[ip] = d
-    for host in hosts:
-        ap = by_ip.get(host)
-        if ap is None:
-            problems[host] = "no se ha visto ningún equipo con esta IP"
-            continue
-        if ap.role == "host":
-            ap.role = "ap"
-        ap.web_driver = openwrt.DRIVER
-        ap.management_ip = host
-        aps[ap.mac_address] = ap
-    for ap in Device.query.filter_by(web_driver=openwrt.DRIVER).all():
-        if ap.mac_address not in aps:      # taken off the list
-            ap.web_driver = ap.web_login_error = None
-    return aps, problems
-
-
 def read_openwrt_aps() -> tuple[dict[str, openwrt.ApResult], dict]:
     """Ask every access point for its Wi-Fi clients. Returns ({AP MAC: result}, summary)."""
-    aps, problems = find_openwrt_aps()
-    status = {host: {"ok": False, "error": error} for host, error in problems.items()}
+    entries = AccessPoint.query.all()
+    by_ip = devices_by_ip() if entries else {}
     default_user, default_password = Setting.get("openwrt_user") or "root", Setting.get("openwrt_password")
-    targets = []
-    for mac, ap in aps.items():
-        # An AP with its own password uses its own user too.
-        user = (ap.web_user or default_user) if ap.web_password else default_user
-        password = ap.web_password or default_password
+    status: dict[str, dict] = {}
+    targets: dict[str, tuple[AccessPoint, str]] = {}      # {MAC: (entry, name)}
+    logins = []
+    for entry in entries:
+        device = by_ip.get(entry.host)
         error = None
-        if not password:
+        if device is None:
+            error = "no se ha visto ningún equipo con esta IP"
+        elif device.mac_address in targets:
+            error = f"es el mismo equipo que {targets[device.mac_address][0].host}"
+        elif not (entry.password or default_password):
             error = "falta la contraseña"
-        elif ap.web_login_error:
-            error = f"{ap.web_login_error}. No se reintenta hasta que vuelvas a guardar el acceso"
+        elif entry.login_error:
+            error = f"{entry.login_error}. No se reintenta hasta que vuelvas a guardar el acceso"
+        if device is not None and device.role == "host":
+            device.role = "ap"
         if error:
-            status[ap.management_ip] = {"ok": False, "error": error, "name": ap.display_name}
+            status[entry.host] = {"ok": False, "error": error, "name": device.display_name if device else None}
         else:
-            targets.append((mac, ap.management_ip, user, password))
-    names = {mac: (ap.management_ip, ap.display_name) for mac, ap in aps.items()}
+            targets[device.mac_address] = (entry, device.display_name)
+            logins.append((device.mac_address, entry.host, entry.username or default_user,
+                           entry.password or default_password))
+    hosts = {mac: entry.host for mac, (entry, _) in targets.items()}
+    ids = {mac: entry.id for mac, (entry, _) in targets.items()}
     db.session.commit()      # don't hold the database while the access points answer
-    results = openwrt.poll_all(targets)
+    results = openwrt.poll_all(logins)
     for mac, res in results.items():
-        host, name = names[mac]
-        status[host] = {"ok": res.ok, "error": res.error, "name": name, "clients": len({c.mac for c in res.clients})}
-        if res.rejected:
-            aps[mac].web_login_error = res.error
+        status[hosts[mac]] = {"ok": res.ok, "error": res.error, "name": targets[mac][1], "mac": mac,
+                              "clients": len({c.mac for c in res.clients})}
+        if res.rejected:     # by id: the user may have removed it meanwhile
+            AccessPoint.query.filter_by(id=ids[mac]).update({"login_error": res.error})
     db.session.commit()
     return results, {"ok": all(s["ok"] for s in status.values()), "skipped": not status, "aps": status}
 
@@ -254,7 +234,8 @@ def release_wifi_clients(results: dict[str, openwrt.ApResult], unifi_ok: bool) -
     """Devices placed by an access point that no longer lists them: keep them there (a phone
     that is away), but let any other source move them (a laptop now on a cable)."""
     listed = {c.mac for res in results.values() for c in res.clients}
-    current = {d.id for d in Device.query.filter_by(web_driver=openwrt.DRIVER).all()}
+    by_ip = devices_by_ip()
+    current = {by_ip[ap.host].id for ap in AccessPoint.query.all() if ap.host in by_ip}
     read = {d.id for d in Device.query.filter(Device.mac_address.in_([m for m, r in results.items() if r.ok])).all()}
     for d in Device.query.filter_by(parent_source="wifi").all():
         # The others were placed by UniFi, which places them again right after this.
@@ -278,6 +259,32 @@ def place_wifi_clients(clients: dict[str, tuple[str, openwrt.Client]], now: date
         _set_parent(device, devices.get(ap_mac), client.port(), "wifi")
         device.last_seen, device.online = now, True
     return unknown
+
+
+def _is_customised(d: Device) -> bool:
+    """The user put something of their own in it."""
+    return bool(d.alias or d.icon or d.notes or d.parent_locked or d.hardware_id or d.vm_id
+                or "manual" in (d.hostname_source, d.device_type_source, d.parent_source)
+                or any(a.source == "manual" for a in d.addresses))
+
+
+def forget_old_devices(now: datetime, present: set[str]) -> int:
+    """Delete plain devices not seen for the days in the settings. Never the network gear,
+    anything customised, nor a MAC that some source still knows (``present``): it would
+    come back in the next run. Returns how many were deleted."""
+    days = Setting.get_int("forget_after_days", 30)
+    if days <= 0:
+        return 0
+    cutoff = now - timedelta(days=days)
+    old = []
+    for d in Device.query.filter_by(role="host").all():
+        seen = _as_utc(d.last_seen or d.first_seen)
+        if (seen is not None and seen < cutoff and d.mac_address not in present
+                and d.parent_port != SAME_MACHINE and not d.children and not _is_customised(d)):
+            old.append(d)
+    for d in old:
+        remove_device(d)
+    return len(old)
 
 
 def merge(observations: list[Observation], now: datetime) -> tuple[set[int], int]:
@@ -383,7 +390,7 @@ def _run() -> DiscoveryRun:
     tables, snmp_status, web_macs = [], {}, set()
     for sw in switches:
         host = sw.management_ip or (sw.ipv4()[0] if sw.ipv4() else None)
-        if sw.web_driver and sw.web_driver != openwrt.DRIVER:
+        if sw.web_driver:
             table, snmp_status[sw.display_name] = _poll_web(sw, host)
             if table:
                 tables.append(table)
@@ -455,8 +462,7 @@ def _run() -> DiscoveryRun:
 
     db.session.flush()
     for ap_mac, count in place_wifi_clients(wifi_clients, now).items():
-        ap = Device.query.filter_by(mac_address=ap_mac).one()
-        sources["wifi"]["aps"][ap.management_ip]["unknown"] = count
+        next(s for s in sources["wifi"]["aps"].values() if s.get("mac") == ap_mac)["unknown"] = count
     signals = {obs.mac: obs.wifi_signal for obs in observations if obs.wifi_signal is not None}
     signals.update({mac: c.signal for mac, (_, c) in wifi_clients.items()})
     for d in Device.query.all():
@@ -493,6 +499,15 @@ def _run() -> DiscoveryRun:
         last = _as_utc(d.last_seen)
         if d.online and (last is None or last < cutoff):
             d.online = False
+
+    # Not when nothing answered: then it is the scan that fails, not the devices that left.
+    if online_ids:
+        present = {obs.mac for obs in observations} | set(wifi_clients)
+        for t in tables:
+            present.update(*t.ports.values())
+        forgotten = forget_old_devices(now, present)
+        if forgotten:
+            sources["forgotten"] = {"ok": True, "count": forgotten}
 
     run.finished_at = _now()
     run.devices_seen = len(online_ids)

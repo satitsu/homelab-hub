@@ -82,8 +82,7 @@ class Device(BaseMixin, db.Model):
     snmp_v3_priv_proto = db.Column(db.Text)  # DES / AES...; empty = detect
 
     # Switches without SNMP: read the MAC table from their web interface instead.
-    # A name in discovery.webswitch.DRIVERS, or "openwrt" for the access points of discovery.openwrt.
-    web_driver = db.Column(db.Text)        # empty = use SNMP
+    web_driver = db.Column(db.Text)        # a name in discovery.webswitch.DRIVERS; empty = use SNMP
     web_user = db.Column(db.Text)
     web_password = db.Column(db.Text)      # write-only
     web_login_error = db.Column(db.Text)   # login refused: not tried again until it is saved again

@@ -131,7 +131,7 @@ def test_parse_hosts():
 def lan(app, monkeypatch):
     """A router, a switch with SNMP and two OpenWrt APs. ``state`` says what each source sees."""
     from app.discovery import engine, local_scan, snmp as snmp_mod, unifi
-    from app.models import Device, Setting, db
+    from app.models import AccessPoint, Device, Setting, db
     from app.routes.devices import add_address
     state = {"aps": {}, "unifi": SourceResult("unifi", skipped=True), "polled": [],
              "ports": {"1": {R}, "5": {AP1, PHONE, LAPTOP}, "6": {AP2}}}
@@ -145,8 +145,8 @@ def lan(app, monkeypatch):
     monkeypatch.setattr(openwrt, "poll", poll)
     Setting.set("rdns_enabled", "false")
     Setting.set("snmp_default_community", "public")
-    Setting.set("openwrt_aps", "10.0.0.21-22")
     Setting.set("openwrt_password", "shared")
+    db.session.add_all([AccessPoint(host="10.0.0.21"), AccessPoint(host="10.0.0.22")])
     db.session.add_all([Device(mac_address=R, role="router"), Device(mac_address=SW, role="switch", management_ip="10.0.0.2")])
     for mac, ip in ((AP1, "10.0.0.21"), (AP2, "10.0.0.22")):
         d = Device(mac_address=mac)
@@ -207,24 +207,113 @@ def test_unifi_wifi_client_hangs_from_its_ap_not_from_the_switch(lan):
         assert d[U7].parent.mac_address == SW
 
 
-def test_logins_and_list_changes(app, lan):
-    from app.models import Device, db
+def test_each_access_point_has_its_own_login_and_can_be_changed(app, lan):
     client = app.test_client()
-    ap2 = Device.query.filter_by(mac_address=AP2).one().id
-    assert client.put(f"/api/devices/{ap2}", json={"web_password": "own"}).status_code == 200
+    rows = client.get("/api/access-points").json["data"]
+    assert [(r["host"], r["device"]["mac_address"]) for r in rows] == [("10.0.0.21", AP1), ("10.0.0.22", AP2)]
+    ap1, ap2 = (f"/api/access-points/{r['id']}" for r in rows)
+    saved = client.put(ap2, json={"username": "hub", "password": "own"}).json["data"]
+    assert saved["has_password"] and "password" not in saved
     lan["aps"] = {"10.0.0.21": ApResult(False, "usuario o contraseña incorrectos", rejected=True), "10.0.0.22": ApResult()}
     lan["run"]()
-    assert sorted(lan["polled"]) == [("10.0.0.21", "root", "shared"), ("10.0.0.22", "root", "own")]
+    assert sorted(lan["polled"]) == [("10.0.0.21", "root", "shared"), ("10.0.0.22", "hub", "own")]
     lan["polled"].clear()
     log, _ = lan["run"]()                                      # a refused login is not repeated
     assert [p[0] for p in lan["polled"]] == ["10.0.0.22"] and not log["ok"]
-    assert client.put("/api/discovery/settings", json={"openwrt_password": "new"}).status_code == 200
-    lan["polled"].clear()
-    lan["run"]()
-    assert ("10.0.0.21", "root", "new") in lan["polled"]
+    for url, body in ((ap1, {"password": "new"}), ("/api/discovery/settings", {"openwrt_password": "other"})):
+        assert client.put(url, json=body).status_code == 200   # saved again: tried again
+        lan["polled"].clear()
+        lan["run"]()
+        assert ("10.0.0.21", "root", "new") in lan["polled"]
+    assert not client.put(ap2, json={"username": "", "password": ""}).json["data"]["has_password"]
 
-    assert client.put("/api/discovery/settings", json={"openwrt_aps": "ap1"}).status_code == 400
-    assert client.put("/api/discovery/settings", json={"openwrt_aps": "10.0.0.22 10.0.0.77"}).status_code == 200
-    log, d = lan["run"]()
-    assert d[AP1].web_driver is None and "no se ha visto" in log["aps"]["10.0.0.77"]["error"]
+    # add, change the address, remove
+    assert client.post("/api/access-points", json={"hosts": "ap1"}).status_code == 400
+    assert client.post("/api/access-points", json={"hosts": "10.0.0.22-23"}).status_code == 409
+    new = client.post("/api/access-points", json={"hosts": "10.0.0.77", "password": "x"}).json["data"][0]
+    assert new["device"] is None                               # its login is kept until it shows up
+    assert client.put(ap1, json={"host": "10.0.0.22"}).status_code == 409
+    assert client.put(ap1, json={"host": "10.0.0.78"}).json["data"]["host"] == "10.0.0.78"
+    assert client.delete(ap2).status_code == 200
+    log, _ = lan["run"]()
+    assert set(log["aps"]) == {"10.0.0.77", "10.0.0.78"} and "no se ha visto" in log["aps"]["10.0.0.77"]["error"]
     assert "openwrt_password" not in client.get("/api/discovery/settings").json["data"]
+
+
+def test_delete_device(app, lan):
+    from app.discovery import engine
+    from app.models import Device, VirtNode, VirtSource, db
+    lan["aps"] = {"10.0.0.21": ApResult(clients=[Client(PHONE, "Casa", "5 GHz", -58)]), "10.0.0.22": ApResult()}
+    _, d = lan["run"]()
+    source = VirtSource(kind="docker", name="x", url="http://x")
+    db.session.add(source)
+    db.session.flush()
+    node = VirtNode(source_id=source.id, key="k", kind="lxc", name="n", device_id=d[AP1].id, device_match="mac")
+    db.session.add(node)
+    db.session.commit()
+    client, url = app.test_client(), f"/api/devices/{d[AP1].id}"
+    with engine._run_lock:
+        assert client.delete(url).status_code == 409           # not in the middle of a run
+    assert client.delete(url).status_code == 200
+    db.session.expire_all()
+    phone = Device.query.filter_by(mac_address=PHONE).one()
+    assert (phone.parent_id, phone.parent_port, phone.parent_source, node.device_id) == (None, None, None, None)
+    assert client.get(url).status_code == 404
+    _, d = lan["run"]()                                        # still in the switch table: found again
+    assert d[AP1].parent.mac_address == SW
+
+
+def test_migration_keeps_the_access_points_already_configured(tmp_path):
+    import sqlite3
+    import subprocess
+    path = tmp_path / "m.db"
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{path}"}
+
+    def alembic(*args):
+        subprocess.run([sys.executable, "-m", "alembic", *args], cwd=os.path.dirname(os.path.dirname(__file__)),
+                       env=env, check=True, capture_output=True)
+    alembic("upgrade", "014_add_wifi_signal")
+    db = sqlite3.connect(path)
+    db.execute("INSERT INTO settings (key, value) VALUES ('openwrt_aps', '10.0.0.5-6, 10.0.0.9'), ('openwrt_password', 'shared')")
+    db.execute("INSERT INTO devices (mac_address, role, management_ip, web_driver, web_user, web_password, parent_locked, online, "
+               "created_at, updated_at) VALUES (?, 'ap', '10.0.0.6', 'openwrt', 'hub', 'own', 0, 1, '2026-12-24', '2026-12-24')", (AP1,))
+    db.commit()
+    alembic("upgrade", "head")
+    rows = db.execute("SELECT host, username, password FROM access_points ORDER BY id").fetchall()
+    assert rows == [("10.0.0.5", None, None), ("10.0.0.6", "hub", "own"), ("10.0.0.9", None, None)]
+    assert db.execute("SELECT web_driver, web_password FROM devices").fetchall() == [(None, None)]
+    assert db.execute("SELECT key FROM settings").fetchall() == [("openwrt_password",)]
+    db.close()
+
+
+def test_devices_not_seen_for_a_month_are_forgotten(app, lan):
+    from datetime import datetime, timedelta, timezone
+    from app.models import Device, Setting, db
+    lan["aps"] = {"10.0.0.21": ApResult(), "10.0.0.22": ApResult()}
+    lan["run"]()
+    ago = lambda days: datetime.now(timezone.utc) - timedelta(days=days)
+    sw = Device.query.filter_by(mac_address=SW).one()
+    mac = "02:00:00:00:00:{:02x}".format
+    db.session.add_all([
+        Device(mac_address=mac(1), last_seen=ago(31)),                      # the only one to go
+        Device(mac_address=mac(2), last_seen=ago(29)),
+        Device(mac_address=mac(3), last_seen=ago(90), alias="Portátil viejo"),
+        Device(mac_address=mac(4), last_seen=ago(90), parent_id=sw.id, parent_source="manual", parent_locked=True),
+        Device(mac_address=mac(5), last_seen=ago(90), role="ap"),
+        Device(mac_address=mac(6), last_seen=ago(90), notes="en el trastero"),
+        Device(mac_address=mac(7), last_seen=ago(90)),                      # still has a DHCP lease
+    ])
+    db.session.commit()
+    lease = Observation(mac=mac(7), source="technitium")
+    known = lambda: {i for i in range(1, 8) if Device.query.filter_by(mac_address=mac(i)).first()}
+
+    lan["unifi"] = SourceResult("unifi", observations=[lease])              # nobody online: the scan is broken
+    lan["run"]()
+    assert known() == {1, 2, 3, 4, 5, 6, 7}
+    lan["unifi"] = SourceResult("unifi", observations=[lease, Observation(mac=R, source="unifi", online=True)])
+    Setting.set("forget_after_days", "0")
+    lan["run"]()
+    assert known() == {1, 2, 3, 4, 5, 6, 7}
+    Setting.set("forget_after_days", "30")
+    lan["run"]()
+    assert known() == {2, 3, 4, 5, 6, 7}

@@ -21,11 +21,11 @@ SETTINGS_SCHEMA = {
     "snmp_default_community": {"default": ""},  # read-only SNMP communities, shown in the UI
     # SNMPv3 users tried on switches without their own login, one per line: user:authpass[:privpass]
     "snmp_v3_defaults": {"default": "", "secret": True},
-    # OpenWrt access points: addresses or ranges ("10.0.0.5-9"), and the login they share.
-    "openwrt_aps": {"default": ""},
+    # Login of the OpenWrt access points (AccessPoint) that do not have their own.
     "openwrt_user": {"default": "root"},
     "openwrt_password": {"default": "", "secret": True},
     "offline_after_minutes": {"default": "30"},
+    "forget_after_days": {"default": "30"},   # devices not seen for this long are deleted; 0 = never
 }
 
 

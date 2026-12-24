@@ -14,6 +14,8 @@
   let editing = false;
   let form = {};
   let newIp = "";
+  let confirmDelete = false;
+  let deleting = false;
   let loadedId = null;
 
   const SOURCE_LABELS = {
@@ -24,7 +26,7 @@
 
   async function loadDetail(id) {
     loadedId = id;
-    editing = false;
+    editing = confirmDelete = false;
     try {
       const res = await get(`/devices/${id}`);
       if (loadedId === id) detail = res.data;
@@ -78,6 +80,23 @@
     addToast("El descubrimiento volverá a colocarlo", "success");
     await loadDetail(detail.id);
     dispatch("saved");
+  }
+
+  // The question opens at the end of the panel, often out of sight.
+  const reveal = (node) => node.scrollIntoView({ block: "nearest" });
+
+  async function remove() {
+    deleting = true;
+    try {
+      await del(`/devices/${detail.id}`);
+      addToast(`${detail.display_name} eliminado`, "success");
+      dispatch("saved");
+      dispatch("close");
+    } catch (e) {
+      addToast(e.message, "error");
+    } finally {
+      deleting = false;
+    }
   }
 
   async function addIp() {
@@ -172,7 +191,21 @@
     <div class="actions">
       <button on:click={startEdit}>Editar</button>
       {#if detail.parent_locked}<button class="secondary outline" on:click={releasePlacement}>Colocación automática</button>{/if}
+      {#if !confirmDelete}<button class="danger outline" on:click={() => (confirmDelete = true)}>Eliminar</button>{/if}
     </div>
+    {#if confirmDelete}
+      <div class="confirm" role="alert" use:reveal>
+        <p>
+          ¿Eliminar {detail.display_name}? Se borran también su alias, notas, icono e historial.
+          {#if detail.online}Está en línea, así que volverá a aparecer en el próximo escaneo.{:else}Si vuelve a conectarse, aparecerá como equipo nuevo.{/if}
+          {#if detail.children.length}Los {detail.children.length} equipos que cuelgan de él quedarán sin ubicar hasta que un escaneo los coloque.{/if}
+        </p>
+        <div class="actions">
+          <button class="danger" disabled={deleting} aria-busy={deleting} on:click={remove}>Sí, eliminar</button>
+          <button class="secondary outline" disabled={deleting} on:click={() => (confirmDelete = false)}>Cancelar</button>
+        </div>
+      </div>
+    {/if}
   {:else}
     <form on:submit|preventDefault={save}>
       <label>Alias<input bind:value={form.alias} placeholder={detail.hostname || ""} /></label>
@@ -230,6 +263,12 @@
   .notes { white-space: pre-wrap; }
   .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
   .actions button { width: auto; margin: 0; padding: 0.35rem 0.8rem; }
+  .actions { flex-wrap: wrap; }
+  .danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+  .danger.outline { background: transparent; border-color: var(--pico-del-color, #b91c1c); color: var(--pico-del-color, #b91c1c); }
+  .confirm { margin-top: 0.8rem; padding: 0.6rem 0.8rem; border: 1px solid var(--pico-del-color, #b91c1c); border-radius: 6px; }
+  .confirm p { margin: 0; }
+  .confirm .actions { margin-top: 0.6rem; }
   form label { margin-bottom: 0.4rem; font-size: 0.8rem; }
   form input, form select, form textarea { margin: 0.15rem 0 0; padding: 0.35rem 0.5rem; height: auto; font-size: 0.85rem; }
   .add-ip { display: flex; gap: 0.4rem; margin-top: 0.4rem; }

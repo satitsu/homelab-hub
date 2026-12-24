@@ -17,9 +17,8 @@ import re
 
 from sqlalchemy import func, or_
 
-from ..discovery import openwrt
 from ..discovery.webswitch import DRIVERS, NO_TABLE
-from ..models import db, Device, DeviceAddress
+from ..models import db, Device, DeviceAddress, VirtNode
 from ..models.device import ROLES, normalize_mac
 from .virt import virt_by_device
 
@@ -47,6 +46,15 @@ def _parse_ip(value: str):
     return 6, str(ip), scope
 
 
+def devices_by_ip() -> dict[str, Device]:
+    """{IPv4: device}. If an address changed hands, the device seen last has it."""
+    result: dict[str, Device] = {}
+    for d in Device.query.order_by(Device.last_seen).all():
+        for ip in d.ipv4():
+            result[ip] = d
+    return result
+
+
 def add_address(device: Device, value: str, source: str) -> DeviceAddress:
     """Attach an address to a device, or refresh it if it is already there."""
     family, addr, scope = _parse_ip(value)
@@ -67,8 +75,8 @@ def _apply_user_edit(device: Device, data: dict) -> None:
             raise ValueError(f"role must be one of {', '.join(ROLES)}")
         if key in ("snmp_community", "snmp_v3_user", "snmp_v3_auth_proto", "snmp_v3_priv_proto", "web_driver", "web_user") and value == "":
             value = None
-        if key == "web_driver" and value and value not in (*DRIVERS, NO_TABLE, openwrt.DRIVER):
-            raise ValueError(f"web_driver must be one of {', '.join((*DRIVERS, NO_TABLE, openwrt.DRIVER))}")
+        if key == "web_driver" and value and value not in (*DRIVERS, NO_TABLE):
+            raise ValueError(f"web_driver must be one of {', '.join((*DRIVERS, NO_TABLE))}")
         if key in ("snmp_v3_auth_pass", "snmp_v3_priv_pass", "web_password"):
             if value is None:
                 continue  # not sent = keep the stored password
@@ -222,13 +230,27 @@ def update_device(device_id):
 
 @bp.route("/<int:device_id>", methods=["DELETE"])
 def delete_device(device_id):
+    from ..discovery import engine      # not at the top: the engine imports this module
     device = db.get_or_404(Device, device_id)
-    for child in device.children:
-        child.parent_id = None
+    # A run holds every device in memory and would fail when saving one that is gone.
+    if not engine._run_lock.acquire(blocking=False):
+        return jsonify(error="Hay un escaneo en marcha. Prueba de nuevo cuando termine."), 409
+    try:
+        remove_device(device)
+        db.session.commit()
+        return jsonify(message="Deleted")
+    finally:
+        engine._run_lock.release()
+
+
+def remove_device(device: Device) -> None:
+    """Delete a device and what points at it. The caller commits."""
+    # SQLite can give this id to the next new device: leave nothing pointing at it.
+    VirtNode.query.filter_by(device_id=device.id).update({"device_id": None, "device_match": None})
+    for child in list(device.children):
+        child.parent_id = child.parent_port = child.parent_source = None
         child.parent_locked = False
     db.session.delete(device)
-    db.session.commit()
-    return jsonify(message="Deleted")
 
 
 @bp.route("/<int:device_id>/addresses", methods=["POST"])
