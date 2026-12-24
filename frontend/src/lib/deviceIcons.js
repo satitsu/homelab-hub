@@ -4,7 +4,13 @@
 // picker uses). Every device also has a generic fallback by role/type, drawn inline,
 // so the map works offline and when a brand has no logo.
 
-export const DASHBOARD_ICONS = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
+import { DRAWINGS } from "./drawings.js";
+import { svgData } from "./svg.js";
+
+export const DASHBOARD_ICONS = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons";
+
+/** Logo URL from its name; "name.png" for the ones that only exist as PNG. */
+export const logoUrl = (name) => name.endsWith(".png") ? `${DASHBOARD_ICONS}/png/${name}` : `${DASHBOARD_ICONS}/svg/${name}.svg`;
 
 // Vendor text (from the MAC OUI, UniFi or Technitium) -> dashboard-icons slug.
 // Order matters: the first pattern that matches wins.
@@ -60,11 +66,6 @@ export const HOSTNAME_ICONS = [
   [/docker/i, "docker"],
 ];
 
-export function svgData(body, color) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
-}
-
 const GENERIC = {
   router: svgData('<rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 17h.01M10 17h.01"/><path d="M8.5 9.5a5 5 0 0 1 7 0M6 7a8.5 8.5 0 0 1 12 0"/><path d="M12 13v-1"/>', "#1d4ed8"),
   switch: svgData('<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01"/>', "#0f766e"),
@@ -95,23 +96,40 @@ export function genericIcon(device) {
 
 export const UNPLACED_ICON = GENERIC.unplaced;
 
+/** Drawings the user can choose, besides the ones used automatically. */
+export const CHOICES = [
+  { key: "router", label: "Router", src: GENERIC.router },
+  { key: "switch", label: "Switch", src: GENERIC.switch },
+  { key: "ap", label: "Punto de acceso", words: "wifi antena", src: GENERIC.ap },
+  { key: "nas", label: "NAS", words: "almacenamiento", src: GENERIC.nas },
+  { key: "server", label: "Servidor", src: GENERIC.server },
+  ...DRAWINGS,
+];
+
+/** URL of an icon chosen by the user: "generic:<key>", an image, or a dashboard-icons name. */
+export function chosenIconUrl(icon) {
+  if (/^(https?:|data:)/i.test(icon)) return icon;
+  if (icon.startsWith("generic:")) return CHOICES.find((c) => `generic:${c.key}` === icon)?.src || null;
+  return logoUrl(icon);
+}
+
+/** The icon the user chose for a device, on its LAN side or on its virtual one. */
+export const ownIcon = (device) => (device.icon || device.virt?.icon || "").trim();
+
 /** Brand logo URL for a device, or null. A user-set icon always wins. */
 export function brandIcon(device) {
-  const icon = (device.icon || "").trim();
-  if (icon) {
-    if (/^(https?:|data:)/.test(icon)) return icon;
-    return `${DASHBOARD_ICONS}/${icon}.svg`; // a dashboard-icons slug typed by the user
-  }
+  const icon = ownIcon(device);
+  if (icon) return chosenIconUrl(icon);
   const names = `${device.alias || ""} ${device.hostname || ""}`;
-  for (const [re, slug] of HOSTNAME_ICONS) if (re.test(names)) return `${DASHBOARD_ICONS}/${slug}.svg`;
+  for (const [re, slug] of HOSTNAME_ICONS) if (re.test(names)) return logoUrl(slug);
   const vendor = device.vendor || "";
-  for (const [re, slug] of VENDOR_ICONS) if (re.test(vendor)) return `${DASHBOARD_ICONS}/${slug}.svg`;
+  for (const [re, slug] of VENDOR_ICONS) if (re.test(vendor)) return logoUrl(slug);
   return null;
 }
 
 // The maps draw a logo without its own size (only a viewBox) small and in a corner, and
 // stretch the ones that are not square: make it a square with a size, inline.
-function withSize(svg) {
+export function withSize(svg) {
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   if (root.nodeName !== "svg") return null;
   const box = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
@@ -136,7 +154,7 @@ function loads(url) {
 }
 
 async function resolveImage(url) {
-  if (url.startsWith(DASHBOARD_ICONS)) {
+  if (url.startsWith(`${DASHBOARD_ICONS}/svg/`)) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) return null;

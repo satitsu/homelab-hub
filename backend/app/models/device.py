@@ -43,6 +43,25 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+_ICON_RE = re.compile(r"(?:(?:generic:)?[a-z0-9][a-z0-9._-]*|https?://\S+|data:image/[a-z0-9.+-]+[;,]\S+)", re.I)
+MAX_ICON = 300_000  # characters: every list of devices carries the uploaded images
+
+
+def clean_icon(value) -> str | None:
+    """An icon chosen by the user: a dashboard-icons name, "generic:<drawing>", an image URL
+    or an uploaded image as a data URL. Empty = automatic. Raises ValueError."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError("icon must be text")
+    value = value.strip()
+    if len(value) > MAX_ICON:
+        raise ValueError("La imagen del icono es demasiado grande")
+    if value and not _ICON_RE.fullmatch(value):
+        raise ValueError("El icono no es válido")
+    return value or None
+
+
 class Device(BaseMixin, db.Model):
     __tablename__ = "devices"
 
@@ -57,7 +76,7 @@ class Device(BaseMixin, db.Model):
     vendor = db.Column(db.Text)            # from the MAC OUI
     device_type = db.Column(db.Text)       # nas, server, phone, tv, printer...
     device_type_source = db.Column(db.Text)
-    icon = db.Column(db.Text)              # icon slug or uploaded image; empty = auto from vendor/type
+    icon = db.Column(db.Text)              # see clean_icon(); empty = auto from vendor/type
 
     role = db.Column(db.Text, nullable=False, default="host")  # router | switch | ap | host
 

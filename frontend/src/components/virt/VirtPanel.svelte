@@ -1,18 +1,14 @@
 <script>
   import { createEventDispatcher } from "svelte";
-  import { put } from "../../lib/api.js";
-  import { addToast } from "../../lib/stores.js";
-  import { KIND_LABELS, STATUS_LABELS } from "../../lib/virtIcons.js";
+  import { KIND_LABELS, STATUS_LABELS, resolveVirtIcon } from "../../lib/virtIcons.js";
   import AliasEditor from "../lan/AliasEditor.svelte";
+  import IconEditor from "../lan/IconEditor.svelte";
 
   export let node;
   export let nodes = [];
 
   const dispatch = createEventDispatcher();
-  let icon = "";
-  let iconFor = null;
 
-  $: if (node.id !== iconFor) { iconFor = node.id; icon = node.own_icon || ""; }
   $: parent = nodes.find((n) => n.id === node.parent_id);
   $: path = (() => {
     const out = [];
@@ -34,21 +30,12 @@
     const g = bytes / 1024 ** 3;
     return g >= 1 ? `${+g.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
   }
-
-  async function saveIcon() {
-    try {
-      await put(`/virt/nodes/${node.id}`, { icon: icon.trim() || null });
-      addToast("Icono guardado", "success");
-      dispatch("saved");
-    } catch (e) {
-      addToast(e.message, "error");
-    }
-  }
 </script>
 
 <aside class="panel">
   <header>
-    <div>
+    <IconEditor item={node} endpoint="/virt/nodes" resolve={resolveVirtIcon} on:saved={() => dispatch("saved")} />
+    <div class="title">
       <strong>{#key `${node.id}:${node.alias}`}<AliasEditor device={{ ...node, hostname: node.name }} endpoint="/virt/nodes" on:saved={() => dispatch("saved")} />{/key}</strong>
       <span class="badge kind">{KIND_LABELS[node.kind]}</span>
       <span class="badge" class:on={node.status === "running"}>{STATUS_LABELS[node.status] || node.status}</span>
@@ -100,16 +87,12 @@
         {#if node.device_match === "name"}<small>emparejado por el nombre</small>{/if}</dd>
     {/if}
   </dl>
-  <form on:submit|preventDefault={saveIcon}>
-    <label>Icono
-      <span class="row"><input bind:value={icon} placeholder="automático (p. ej. debian-linux, plex)" /><button type="submit" class="secondary">Guardar</button></span>
-    </label>
-  </form>
 </aside>
 
 <style>
   .panel { width: 340px; flex-shrink: 0; overflow-y: auto; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; padding: 0.8rem 1rem; background: var(--pico-background-color, #fff); font-size: 0.88rem; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.6rem; }
+  header { display: flex; gap: 0.6rem; align-items: flex-start; margin-bottom: 0.6rem; }
+  .title { flex: 1; min-width: 0; }
   header strong { font-size: 1.05rem; margin-right: 0.4rem; }
   .close { width: auto; padding: 0 0.5rem; margin: 0; background: none; border: none; color: var(--pico-muted-color, #64748b); font-size: 1.4rem; line-height: 1; }
   .badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 4px; background: var(--app-badge-background); color: var(--app-badge-color); white-space: nowrap; }
@@ -124,9 +107,4 @@
   .path li { margin: 0; }
   .muted { color: var(--pico-muted-color, #64748b); display: block; }
   .link { background: none; border: none; color: var(--pico-primary); padding: 0; margin: 0; width: auto; font-size: inherit; }
-  form { margin: 0.9rem 0 0; }
-  form label { font-size: 0.8rem; margin: 0; }
-  .row { display: flex; gap: 0.4rem; margin-top: 0.15rem; }
-  .row input { margin: 0; padding: 0.35rem 0.5rem; height: auto; font-size: 0.85rem; }
-  .row button { width: auto; margin: 0; padding: 0.3rem 0.6rem; font-size: 0.85rem; }
 </style>

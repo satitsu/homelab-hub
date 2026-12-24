@@ -430,3 +430,22 @@ def test_migration_matches_models(tmp_path):
     found = inspect(create_engine(url))
     for model in (VirtSource, VirtNode):
         assert {c["name"] for c in found.get_columns(model.__tablename__)} == {c.name for c in model.__table__.columns}
+
+
+def test_one_icon_for_the_device_and_its_machine(app, serve):
+    from app.models import db, Device
+    client = app.test_client()
+    db.session.add(Device(mac_address=LXC_MAC, hostname="homelab"))
+    db.session.commit()
+    add(client, url=serve(proxmox_handler(proxmox_routes())), **PVE)
+    node = nodes(client)["homelab"]
+    device_url, node_url = f"/api/devices/{node['device_id']}", f"/api/virt/nodes/{node['id']}"
+    png = "data:image/png;base64,iVBORw0KGgo="
+    for url, icon in ((node_url, "homarr"), (device_url, "generic:laptop"), (node_url, png), (device_url, None), (node_url, "chromecast.png"), (node_url, "")):
+        assert client.put(url, json={"icon": icon}).status_code == 200
+        device = client.get(device_url).json["data"]
+        assert device["icon"] == device["virt"]["icon"] == nodes(client)["homelab"]["icon"] == (icon or None)
+    for url in (node_url, device_url):
+        for bad in ("javascript:alert(1)", "../x", "data:text/html,x", 5, "data:image/png;base64," + "A" * 300_000):
+            assert client.put(url, json={"icon": bad}).status_code == 400
+    assert client.get(device_url).json["data"]["icon"] is None

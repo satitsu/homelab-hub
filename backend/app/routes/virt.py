@@ -15,7 +15,7 @@ import re
 from flask import Blueprint, current_app, jsonify, request
 
 from ..models import db, VirtNode, VirtSource
-from ..models.device import normalize_mac
+from ..models.device import clean_icon, normalize_mac
 from ..models.virt import SOURCE_KINDS
 
 bp = Blueprint("virt", __name__, url_prefix="/api/virt")
@@ -54,7 +54,7 @@ def node_dict(node: VirtNode, by_id: dict[int, VirtNode]) -> dict:
         top = by_id[top.parent_id]
     return {
         "id": node.id, "kind": node.kind, "name": node.name, "alias": node.effective_alias, "display_name": node.display_name,
-        "icon": node.icon or (device.icon if device else None), "own_icon": node.icon,
+        "icon": node.icon or (device.icon if device else None),
         "status": node.status, "os": node.os, "os_name": node.os_name, "image": node.image, "vmid": node.vmid,
         "macs": macs, "ipv4": list(dict.fromkeys(v4)), "ipv6": [{"address": ip, "scope": _scope(ip)} for ip in v6],
         "ports": info.get("ports") or [], "stack": info.get("stack"), "net_mode": info.get("net_mode"),
@@ -85,7 +85,7 @@ def virt_by_device() -> dict[int, dict]:
     out = {}
     for r in _all_nodes():
         if r["device_id"] and (r["device_id"] not in out or r["kind"] == "host"):
-            out[r["device_id"]] = {k: r[k] for k in ("id", "kind", "name", "os", "status", "parent_name", "vmid", "platform", "icon_url", "image")}
+            out[r["device_id"]] = {k: r[k] for k in ("id", "kind", "name", "os", "status", "parent_name", "vmid", "platform", "icon", "icon_url", "image")}
     return out
 
 
@@ -137,7 +137,14 @@ def update_node(node_id):
         else:
             node.alias = alias
     if "icon" in data:
-        node.icon = (data["icon"] or "").strip() or None
+        from .devices import set_device_icon  # late import: devices imports this module
+        try:
+            node.icon = clean_icon(data["icon"])
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify(error=str(exc)), 400
+        if node.device:
+            set_device_icon(node.device, node.icon)
     db.session.commit()
     return jsonify(data=next((r for r in _all_nodes() if r["id"] == node_id), None))
 

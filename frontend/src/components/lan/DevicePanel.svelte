@@ -2,9 +2,10 @@
   import { createEventDispatcher } from "svelte";
   import { get, put, post, del } from "../../lib/api.js";
   import { addToast } from "../../lib/stores.js";
-  import { KIND_LABELS } from "../../lib/virtIcons.js";
+  import { KIND_LABELS, resolveDeviceIcon } from "../../lib/virtIcons.js";
   import { isWifiPort, signalLabel } from "../../lib/wifi.js";
   import AliasEditor from "./AliasEditor.svelte";
+  import IconEditor from "./IconEditor.svelte";
 
   export let device;
   export let devices = [];
@@ -44,7 +45,6 @@
   function startEdit() {
     form = {
       alias: detail.alias || "",
-      icon: detail.icon || "",
       role: detail.role,
       device_type: detail.device_type_source === "manual" ? detail.device_type || "" : "",
       parent_id: detail.parent_id ?? "",
@@ -57,7 +57,6 @@
   async function save() {
     const body = {
       alias: form.alias.trim() || null,
-      icon: form.icon.trim() || null,
       role: form.role,
       notes: form.notes || null,
       parent_port: form.parent_port.trim() || null,
@@ -133,7 +132,8 @@
 
 <aside class="panel">
   <header>
-    <div>
+    {#if detail}<IconEditor item={detail} resolve={resolveDeviceIcon} on:saved={() => { loadDetail(detail.id); dispatch("saved"); }} />{/if}
+    <div class="title">
       <strong>{#if detail}{#key detail.alias}<AliasEditor device={detail} on:saved={() => { loadDetail(detail.id); dispatch("saved"); }} />{/key}{:else}{device.display_name}{/if}</strong>
       {#if detail}<span class="badge" class:on={detail.online}>{detail.online ? "en línea" : "desconectado"}</span>{/if}
     </div>
@@ -225,9 +225,6 @@
         </select>
       </label>
       <label>Tipo<input bind:value={form.device_type} placeholder={detail.device_type || "nas, servidor, tv…"} /></label>
-      <label>Icono
-        <input bind:value={form.icon} placeholder="automático (o slug de dashboard-icons, p. ej. synology)" />
-      </label>
       <label>Notas<textarea rows="2" bind:value={form.notes}></textarea></label>
       <div class="add-ip">
         <input placeholder="Añadir IP a mano" bind:value={newIp} />
@@ -246,7 +243,8 @@
 
 <style>
   .panel { width: 340px; flex-shrink: 0; overflow-y: auto; border: 1px solid var(--pico-muted-border-color, #e2e8f0); border-radius: 8px; padding: 0.8rem 1rem; background: var(--pico-background-color, #fff); font-size: 0.88rem; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.6rem; }
+  header { display: flex; gap: 0.6rem; align-items: flex-start; margin-bottom: 0.6rem; }
+  .title { flex: 1; min-width: 0; }
   header strong { font-size: 1.05rem; margin-right: 0.4rem; }
   .close { width: auto; padding: 0 0.5rem; margin: 0; background: none; border: none; color: var(--pico-muted-color, #64748b); font-size: 1.4rem; line-height: 1; }
   .badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 4px; background: var(--app-badge-background); color: var(--app-badge-color); white-space: nowrap; }

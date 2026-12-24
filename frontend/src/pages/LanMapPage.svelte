@@ -6,8 +6,8 @@
   import { addToast } from "../lib/stores.js";
   import { FONT_FAMILY } from "../lib/font.js";
   import { mapColors, theme } from "../lib/theme.js";
-  import { brandIcon, genericIcon, probeImage, UNPLACED_ICON } from "../lib/deviceIcons.js";
-  import { resolveVirtIcon } from "../lib/virtIcons.js";
+  import { genericIcon, UNPLACED_ICON } from "../lib/deviceIcons.js";
+  import { resolveDeviceIcon } from "../lib/virtIcons.js";
   import { isWifiPort } from "../lib/wifi.js";
   import DevicePanel from "../components/lan/DevicePanel.svelte";
 
@@ -56,7 +56,6 @@
           role: d.role,
           online: d.online ? 1 : 0,
           icon: genericIcon(d),
-          brand: brandIcon(d),
           search: [d.display_name, d.hostname, d.alias, d.mac_address, d.vendor, ...(d.ipv4 || []), ...(d.ipv6 || [])]
             .filter(Boolean).join(" ").toLowerCase(),
         },
@@ -194,8 +193,9 @@
     await Promise.all(
       cy.nodes().map(async (n) => {
         const d = byId.get(n.id());
-        const url = d?.virt && !d.icon && d.role === "host" ? await resolveVirtIcon({ ...d.virt, alias: d.alias }) : await probeImage(n.data("brand"));
-        if (url && cy) n.data("icon", url);
+        if (!d) return; // the "unplaced" group
+        const url = await resolveDeviceIcon(d);
+        if (cy && !n.removed()) n.data("icon", url);
       })
     );
   }
