@@ -8,13 +8,14 @@ Homelab Hub combina varias fuentes en cada pasada (cada 10 minutos por defecto, 
 | Alias manual | El nombre que tú le pongas | 1 (siempre gana) |
 | Technitium (DHCP) | MAC, IPv4, hostname | 2 |
 | UniFi | Clientes, IPv6, puerto/AP por el que se conectan, equipos UniFi | 3 |
+| Puntos de acceso OpenWRT | Qué equipos están conectados por Wi-Fi a cada uno: red, banda y señal | — |
 | SNMP / LLDP | Qué MAC está en qué puerto de cada switch, y qué switch cuelga de cuál | — |
 | Web del switch | Qué MAC está en qué puerto, en switches sin SNMP | — |
 | ARP / NDP | Todo lo que responde en la red, IPv4 e IPv6 | — |
 | DNS inverso | Nombres para lo que nadie más nombra | 4 |
 
 Para la topología (de quién cuelga cada equipo) gana la fuente más concreta:
-manual > LLDP > SNMP o web del switch > UniFi > deducido. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
+manual > punto de acceso Wi-Fi > LLDP > SNMP o web del switch > UniFi > deducido. Si colocas un equipo a mano, el descubrimiento ya no lo mueve.
 
 ## Technitium: crear un token
 
@@ -30,6 +31,45 @@ manual > LLDP > SNMP o web del switch > UniFi > deducido. Si colocas un equipo a
 2. **Settings → Control Plane → Integrations** → **Create API Key**. Copia la clave (solo se muestra una vez).
 3. En Homelab Hub: URL `https://<IP-del-UCG>`, sitio `default` y pega la clave.
    Deja sin marcar "Verificar el certificado TLS" si usas el certificado de fábrica.
+
+## Puntos de acceso OpenWRT
+
+En **Descubrimiento → Puntos de acceso OpenWRT** pon sus IPs (separadas por comas, admite
+rangos: `10.10.9.111-116, 10.10.9.141`) y el usuario y la contraseña con los que entras en
+LuCI. Si alguno tiene otra contraseña, escríbela en su fila de la tabla, que aparece tras
+la primera pasada. No hay que instalar nada: basta con que tengan LuCI. Funciona también
+con el firmware de GL.iNet (probado con el Flint 4) si tiene LuCI instalado; se lee por el
+puerto 80, así que no hace falta indicar el 8080.
+
+En cada pasada la app pregunta a cada AP quién está conectado y cuelga esos equipos de él,
+con su red, banda y señal. No cambia nada en el AP. Un equipo que se apaga o se va se queda
+en el último AP en que se vio; si vuelve por cable u otro AP, se mueve solo. "Sin
+identificar" son conexiones con una MAC que ninguna otra fuente ha visto en la LAN. La
+contraseña viaja por HTTP sin cifrar, igual que cuando entras con el navegador.
+
+Los AP de UniFi no van aquí: sus clientes llegan con la clave API de UniFi.
+
+### Opcional: un usuario que solo pueda leer la Wi-Fi
+
+Para no guardar la contraseña de `root` en la app, pega esto por SSH en cada AP, cambiando
+`CONTRASEÑA`, y usa el usuario `homelab-hub`:
+
+```
+cat > /usr/share/rpcd/acl.d/homelab-hub.json <<'EOF'
+{"homelab-hub": {"description": "Homelab Hub: clientes Wi-Fi, solo lectura",
+ "read": {"ubus": {"iwinfo": ["devices", "info", "assoclist"], "hostapd.*": ["get_clients", "get_status"]}}}}
+EOF
+HASH="$(uhttpd -m 'CONTRASEÑA')"
+if [ -n "$HASH" ]; then
+  uci set rpcd.homelabhub=login
+  uci set rpcd.homelabhub.username='homelab-hub'
+  uci set rpcd.homelabhub.password="$HASH"
+  uci -q delete rpcd.homelabhub.read
+  uci add_list rpcd.homelabhub.read='homelab-hub'
+  uci commit rpcd && /etc/init.d/rpcd restart
+  echo /usr/share/rpcd/acl.d/homelab-hub.json >> /etc/sysupgrade.conf
+else echo "No se pudo cifrar la contraseña: no se ha creado el usuario"; fi
+```
 
 ## SNMP en los switches
 

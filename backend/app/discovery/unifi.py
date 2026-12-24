@@ -9,8 +9,10 @@ import urllib.request
 
 from ..models.device import normalize_mac
 from .observation import Observation, SourceResult
+from .openwrt import wifi_port
 
 _ROLE_BY_TYPE = {"ugw": "router", "udm": "router", "uxg": "router", "usw": "switch", "uap": "ap"}
+_BAND_BY_RADIO = {"ng": "2,4 GHz", "na": "5 GHz", "6e": "6 GHz"}
 
 
 def _get(base: str, path: str, api_key: str, verify_tls: bool, timeout: float):
@@ -63,15 +65,20 @@ def fetch(base_url: str, api_key: str, site: str = "default", verify_tls: bool =
         mac = normalize_mac(sta.get("mac"))
         if not mac:
             continue
+        signal = None
         if sta.get("is_wired"):
             parent, port = normalize_mac(sta.get("sw_mac")), sta.get("sw_port")
         else:
-            parent, port = normalize_mac(sta.get("ap_mac")), sta.get("essid")
+            parent = normalize_mac(sta.get("ap_mac"))
+            port = wifi_port(sta.get("essid"), _BAND_BY_RADIO.get(sta.get("radio")))
+            if isinstance(sta.get("signal"), int):
+                signal = sta["signal"]
         obs = Observation(
             mac=mac, source="unifi", online=True,
             hostname=sta.get("hostname"), name=sta.get("name"),
             vendor=sta.get("oui") or None,
             parent_mac=parent, parent_port=str(port) if port not in (None, "") else None,
+            wifi=not sta.get("is_wired"), wifi_signal=signal,
         )
         # UniFi's device type guesses are unreliable, so they are not used (Technitium wins anyway).
         if sta.get("ip"):
