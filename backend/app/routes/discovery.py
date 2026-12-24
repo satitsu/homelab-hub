@@ -11,8 +11,8 @@ import shutil
 
 from flask import Blueprint, current_app, jsonify, request
 
-from ..discovery import engine, openwrt
-from ..models import db, Device, DiscoveryRun, Setting
+from ..discovery import engine
+from ..models import db, AccessPoint, DiscoveryRun, Setting
 from ..models.discovery import SETTINGS_SCHEMA
 
 bp = Blueprint("discovery", __name__, url_prefix="/api/discovery")
@@ -35,14 +35,9 @@ def put_settings():
     unknown = [k for k in data if k not in SETTINGS_SCHEMA]
     if unknown:
         return jsonify(error=f"Unknown settings: {', '.join(unknown)}"), 400
-    try:
-        openwrt.parse_hosts(str(data.get("openwrt_aps") or ""))
-    except ValueError as exc:
-        return jsonify(error=f"Puntos de acceso: {exc}"), 400
     if {"openwrt_user", "openwrt_password"} & data.keys():
         # saved again: allow another login attempt
-        for ap in Device.query.filter_by(web_driver=openwrt.DRIVER).all():
-            ap.web_login_error = None
+        AccessPoint.query.update({"login_error": None})
     for key, value in data.items():
         if isinstance(value, bool):
             value = "true" if value else "false"

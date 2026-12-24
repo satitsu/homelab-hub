@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 
 from ..models.device import normalize_mac
 
-DRIVER = "openwrt"             # value of Device.web_driver for these access points
 TIMEOUT = 8
 MAX_APS = 64
 _PATHS = ("/ubus", "/cgi-bin/luci/admin/ubus")

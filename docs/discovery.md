@@ -34,12 +34,19 @@ manual > punto de acceso Wi-Fi > LLDP > SNMP o web del switch > UniFi > deducido
 
 ## Puntos de acceso OpenWRT
 
-En **Descubrimiento → Puntos de acceso OpenWRT** pon sus IPs (separadas por comas, admite
-rangos: `10.10.9.111-116, 10.10.9.141`) y el usuario y la contraseña con los que entras en
-LuCI. Si alguno tiene otra contraseña, escríbela en su fila de la tabla, que aparece tras
-la primera pasada. No hay que instalar nada: basta con que tengan LuCI. Funciona también
-con el firmware de GL.iNet (probado con el Flint 4) si tiene LuCI instalado; se lee por el
-puerto 80, así que no hace falta indicar el 8080.
+En **Descubrimiento → Puntos de acceso OpenWRT** añade tus APs por su IP; con un rango
+(`10.10.9.111-116`) se añaden varios a la vez. Cada uno tiene su fila, donde puedes cambiar
+la IP, el usuario y la contraseña (los mismos con los que entras en LuCI) o quitarlo. Las
+casillas de acceso que dejes vacías usan el acceso común, por si varios lo comparten.
+
+No hay que instalar nada: basta con que tengan LuCI. Funciona también con el firmware de
+GL.iNet (probado con el Flint 4) si tiene LuCI instalado; se lee por el puerto 80, así que
+no hace falta indicar el 8080.
+
+- **Cambia la IP de un AP:** edítala en su fila.
+- **Cambias el equipo y mantienes la IP:** no hay que tocar nada, salvo la contraseña si es otra.
+- **Retiras un AP:** quítalo de la lista. El equipo sigue en el mapa como desconectado hasta
+  que lo borres: pínchalo en el mapa o en Equipos y pulsa **Eliminar**.
 
 En cada pasada la app pregunta a cada AP quién está conectado y cuelga esos equipos de él,
 con su red, banda y señal. No cambia nada en el AP. Un equipo que se apaga o se va se queda

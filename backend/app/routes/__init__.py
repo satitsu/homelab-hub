@@ -14,6 +14,7 @@ def register_blueprints(app):
     from .map_routes import bp as map_bp
     from .devices import bp as devices_bp
     from .discovery import bp as discovery_bp
+    from .access_points import bp as access_points_bp
     from .virt import bp as virt_bp
 
     app.register_blueprint(documents_bp)
@@ -28,4 +29,5 @@ def register_blueprints(app):
     app.register_blueprint(map_bp)
     app.register_blueprint(devices_bp)
     app.register_blueprint(discovery_bp)
+    app.register_blueprint(access_points_bp)
     app.register_blueprint(virt_bp)
